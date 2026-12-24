@@ -3,6 +3,10 @@
 #include <assert.h>
 #include <stdlib.h>
 
+// Keep the creator credit in both Mac slices without drawing it on the water.
+__attribute__((used, section("__TEXT,__credits")))
+static const char seaWindowCredit[] = "海窗 · 作者 奇思麦";
+
 static CGMutablePathRef pen[128];
 static CGPathRef strokePaths[128][4];
 static void addStroke(int c,CGPoint *p,int len){

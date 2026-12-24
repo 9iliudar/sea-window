@@ -1,10 +1,13 @@
 // Q8 coordinates in the prism. Fish swim through an open window.
 // Slots are reused only after a fish exits or has been eaten. pass is its identity.
 typedef struct { int x,y,dir,tilt,beat,kind,palette,pass; } Fish;
+// Distances use Q8 pixels. Kicks ease into a longer coast at 25 ticks/s.
+typedef struct { int start,hold,power; } Kick;
 typedef struct {
+ Kick kick;
  int live,wait,home,speed,dx,dy,phase,amp,panic,side,caution,age,alert;
 } Swim;
-enum { BIG=0, CALF=1, UPPER=2, LOW=4, SCHOOL=7, MEMBERS=10, GROUPS=14, EXTRA=SCHOOL+GROUPS*MEMBERS, N=175 };
+enum { BIG=0, CALF=1, UPPER=2, LOW=4, SCHOOL=7, MEMBERS=10, GROUPS=14, EXTRA=SCHOOL+GROUPS*MEMBERS, N=175, SWIFT=N-1 };
 static Fish fish[N];
 static Swim swim[N];
 static const int halfw[]={75,62,37,22,25,46,100};
@@ -19,6 +22,11 @@ static int pick(int n){stream+=0x9e3779b9u;return (int)(scramble(stream)%(U)n);}
 static int signPick(void){return pick(2)?1:-1;}
 static int impulse(int u,int a,int b){return smooth((u-a)*256/(b-a));}
 static int pulse(int u,int a,int b,int c,int d){return impulse(u,a,b)-impulse(u,c,d);}
+static int thrust(Kick k,int age){
+ int u=age-k.start;
+ if(u<=0 || u>=k.hold+16)return 0;
+ return mul(k.power,pulse(u,0,6,k.hold,k.hold+16));
+}
 static int follow(int at,int goal,int step){return at+cap(goal-at,-step,step);}
 static int active(int i){return i>=0 && i<N && swim[i].live;}
 static int sameFish(int i,int id){return active(i) && fish[i].pass==id;}
@@ -54,17 +62,40 @@ static int serialID,whalesAgo;
 static void arrive(int i,int dir,int offset,int y,int kind,int color,int speed,int amp){
  int phase=pick(1024);
  swim[i]=(Swim){.live=1,.home=Q(y),.speed=speed,.phase=phase,.amp=amp,.caution=pick(100)};
- fish[i]=(Fish){dir>0?Q(offset):Q(span-1-offset),Q(y)+sn(phase)*amp,dir,0,phase,kind,color,++serialID};
+ swim[i].kick.start=30+(phase%109);
+ int startY=cap(Q(y)+sn(phase)*amp,Q(13),Q(166));
+ fish[i]=(Fish){dir>0?Q(offset):Q(span-1-offset),startY,dir,0,phase,kind,color,++serialID};
 }
 static void retire(int i){
 #ifdef HOST
  assert(active(i));
 #endif
  swim[i].live=0;
+ if(i==SWIFT){swim[i].wait=105+pick(235);return;}
  swim[i].wait=i==BIG?21+pick(124):i>=LOW?40+pick(146):20+pick(134);
 }
 #include "shoals.h"
+// One passing sprinter. Prefer a clear corridor near the incoming edge.
+static void swiftVisitor(void){
+ if(active(SWIFT) || (crab.mode==CARRY && crab.held==SWIFT))return;
+ if(swim[SWIFT].wait>0){swim[SWIFT].wait--;return;}
+ int dir=signPick(),entry=dir>0?0:span-1,best=-1,depth=44;
+ for(int k=0;k<6;k++){
+    int y=26+k*18+pick(10),room=96;
+    for(int j=0;j<SWIFT;j++)if(active(j)){
+       int ahead=dir*(fish[j].x/256-entry);
+       if(ahead < -70 || ahead>275)continue;
+       int gap=ab(y-fish[j].y/256)-halfh[fish[j].kind];
+       room=min(room,max(0,gap)+max(0,ahead)/11);
+    }
+    int score=room+pick(11);
+    if(score>best){best=score;depth=y;}
+ }
+ arrive(SWIFT,dir,-35,depth,4,(int[]){1,3,5}[pick(3)],640+pick(191),7+pick(7));
+ swim[SWIFT].kick=(Kick){0,18+pick(18),1020+pick(390)};
+}
 static void visitors(void){
+ swiftVisitor();
  for(int i=EXTRA;i<population();i++){
     if(active(i) || (crab.mode==CARRY && crab.held==i))continue;
     if(swim[i].wait>0)swim[i].wait--;
@@ -95,6 +126,7 @@ static void openWater(U seed){
  for(int i=0;i<N;i++){swim[i]=(Swim){0};fish[i]=(Fish){0};}
  hunter=(Hunter){.target=-1,.spout=-1};
  crab=(Resident){.x=Q(92+pick(35)),.y=Q(193),.home=Q(108),.target=-1,.arm=1,.blink=56+pick(140),.mealAge=160};
+ swim[SWIFT].wait=34+(seed%49);
  swim[BIG].wait=50+pick(146);
  arrive(2,signPick(),55+pick(95),27+pick(20),2,pick(7),300,9);
  swim[3].wait=28+pick(109);

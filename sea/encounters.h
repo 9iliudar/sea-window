@@ -24,7 +24,7 @@ static void schooling(int i,int *speed,int *y){
  for(int j=firstMember(g);j<firstMember(g)+MEMBERS;j++)if(i!=j && active(j) && !swim[j].panic){
     int x=ab(p->x-fish[j].x)/256,yGap=ab(p->y-fish[j].y)/256;
     if(x<94 && yGap<55){
-       dx+=swim[j].dx-s->speed;dy+=swim[j].dy;weight++;
+       dx+=swim[j].dx-s->speed-s->boost[reaction(j)];dy+=swim[j].dy;weight++;
        // Let the tail fall back a little when a bend crowds the file.
        int sep=(p->x-fish[j].x)*p->dir;
        if(yGap<20 && x<55 && ab(places[i].behind-places[j].behind)>24){
@@ -59,6 +59,49 @@ static void schooling(int i,int *speed,int *y){
  }else if(!a->panic)a->side=0;
  *speed=cap(vx,155,600);
  *y=target;
+}
+// A dab of speed, then a glide. A fast visitor can cover several body
+// lengths on one kick. Bottom feeders pause between much shorter sprints.
+static int soloKick(int i){
+ Swim *a=swim+i;
+ int fast=i==SWIFT;
+ int elapsed=a->age-a->kick.start;
+ if(elapsed>a->kick.hold+16 && a->kick.power){
+    a->kick=(Kick){.start=a->age+(fast?8+pick(18):92+pick(178))};
+ }
+ if(!fast && !a->kick.power && foodLeft>0 && !a->panic){
+    int ahead=(goal.x-fish[i].x)*fish[i].dir;
+    if(ahead>Q(30) && ahead<Q(104) && ab(goal.y-fish[i].y)<Q(41)
+       && crab.target!=i && a->caution<62)
+       a->kick=(Kick){a->age,8,515};
+ }
+ if(!a->kick.power && a->age>=a->kick.start){
+    if(fast)a->kick=(Kick){a->age,14+pick(21),800+pick(605)};
+    else if(crab.target==i || a->panic || !visible(i))a->kick.start+=16;
+    else a->kick=(Kick){a->age,7+pick(9),353+pick(570)};
+ }
+ return thrust(a->kick,a->age);
+}
+// Look ahead before overtaking. Ease off if the gap is too narrow.
+static void passAhead(int i,int *speed,int *y){
+ Fish f=fish[i];
+ int best=160,side=0,edge=0;
+ for(int j=0;j<i;j++)if(active(j)){
+    Fish b=fish[j];
+    int distance=(b.x-f.x)*f.dir/256-halfw[b.kind]-halfw[f.kind];
+    if(distance<0 || distance>=best)continue;
+    int gap=halfh[b.kind]+halfh[f.kind]+10;
+    if(ab(b.y-f.y)>Q(gap+4))continue;
+    best=distance;
+    side=f.y<b.y?-1:1;
+    if(b.y<Q(16+gap))side=1;
+    if(b.y>Q(160-gap))side=-1;
+    edge=b.y+Q(gap)*side;
+ }
+ if(!side)return;
+ int aim=side<0?min(*y,edge):max(*y,edge);
+ *y=lerp(*y,aim,256-impulse(best,35,160));
+ if(best<67 && ab(f.y-edge)>Q(15))*speed=min(*speed,790+best*15);
 }
 static void moveSmall(int i){
  Swim *a=swim+i;Fish *p=fish+i;
@@ -118,20 +161,28 @@ static void moveSmall(int i){
     int d=(goal.x-p->x)*p->dir;
     if(d>0 && d<Q(68) && ab(goal.y-p->y)<Q(45))y=lerp(y,goal.y,135);
  }
+ int burst=grouped?pods[(i-SCHOOL)/MEMBERS].boost[reaction(i)]:fry(i)?soloKick(i):0;
+ if(!panic)speed+=burst;
+ if(i==SWIFT && !selected)passAhead(i,&speed,&y);
  if(panic){
-    speed+=min(panic,17)*22;
+    speed+=max(burst,min(panic,17)*39);
     y+=a->side*min(panic,16)*Q(3);
     a->panic--;
  }
  if(a->alert)a->alert--;
  int want=cap(y,Q(13),Q(166))-p->y;
- int vy=cap(want/(panic?4:8),panic?-668:-320,panic?668:320);
- a->dy=follow(a->dy,vy,panic?123:39);
- a->dx=follow(a->dx,speed,panic?86:49);
+ int limit=panic?668:i==SWIFT?585:grouped && burst?405:320;
+ int vy=cap(want/(panic?4:i==SWIFT?6:8),-limit,limit);
+ a->dy=follow(a->dy,vy,panic?123:i==SWIFT?75:39);
+ // A startled fish can still have escape velocity after panic ends.
+ // Brake near the upper and lower limits rather than overshooting them.
+ a->dy=cap(a->dy,-max(0,(p->y-Q(10))/3),max(0,(Q(173)-p->y)/3));
+ int accel=i==SWIFT?257:panic?161:burst?129:49;
+ a->dx=follow(a->dx,speed,speed>a->dx?accel:max(65,accel*2/3));
  p->x+=a->dx*p->dir;p->y+=a->dy;
- int pitch=cap(grouped?(a->dy*206/max(a->dx,264)):a->dy/4,-105,105);
+ int pitch=cap(fry(i)?(a->dy*206/max(a->dx,264)):a->dy/4,-105,105);
  p->tilt=follow(p->tilt,pitch,panic?24:8);
- p->beat=(p->beat+19+a->dx/24+(panic?22:0))&1023;
+ p->beat=(p->beat+19+min(75,a->dx/21)+(panic?22:0))&1023;
  a->age++;
 }
 static void moveBig(void){

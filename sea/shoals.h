@@ -1,9 +1,11 @@
 // Each school leaves a short trail measured by distance travelled, not time.
 // Ranks sample different parts of it so a bend travels from nose to tail.
-enum { TRACK=512 };
+enum { TRACK=512, REACTION=14 };
 typedef struct {
  int dir,head,origin,depth,vertical,course,change,speed,cruise,dwell,age,wait;
  int phase,bank,band,shade;
+ Kick kick;
+ int boost[REACTION];
  int trail[TRACK];
 } School;
 static School pods[GROUPS];
@@ -11,7 +13,7 @@ typedef struct {int behind,across,jitter;} Place;
 static Place places[N];
 static int inSchool(int i){return i>=SCHOOL && i<EXTRA;}
 static int schoolCount(void){return min(GROUPS,1+(span-100)/650);}
-static int population(void){return min(N,EXTRA+(span-217)/350);}
+static int population(void){return min(SWIFT,EXTRA+(span-217)/350);}
 static int firstMember(int g){return SCHOOL+g*MEMBERS;}
 static int occupied(int g){
  int i=firstMember(g);
@@ -25,10 +27,14 @@ static int traceAt(const School *s,int d){
 }
 // Lateral spread breathes independently of the distance between ranks.
 // The offsets describe the envelope of the school, never fixed positions.
+static int reaction(int i){return cap((places[i].behind+12)/25,0,REACTION-1);}
 static Pt station(const School *s,int i){
  Place m=places[i];
  int wave=s->phase+s->age*4-m.behind;
  int lag=m.behind*(256+(s->speed-355)/8)+sn(wave)*m.behind/14+sn(m.jitter+s->age*5)*3;
+ // Subtract the burst distance not yet travelled by this rank. This
+ // keeps delayed followers on the same bend without a snap at recovery.
+ for(int j=0;j<reaction(i);j++)lag+=s->boost[j];
  int x=s->head-lag;
  int y=traceAt(s,x)+m.across*(256+sn(wave+237)/6-(s->speed-355)/4)+sn(m.jitter+s->age*6)*3;
  return (Pt){x*s->dir+s->origin,y};
@@ -45,8 +51,20 @@ static void steer(School *s){
     s->dwell=43+pick(101);
  }
  s->speed=follow(s->speed,s->cruise,3);
+ // A leader may react early to an approaching predator. The pulse is
+ // separate from cruising speed, which controls the width of the school.
+ int xNow=s->head*s->dir+s->origin;
+ int ahead=active(BIG)?(fish[BIG].x-xNow)*s->dir/256:0;
+ int threatened=ahead>94 && ahead<190 && ab(fish[BIG].y-s->depth)<Q(60);
+ int elapsed=s->age-s->kick.start;
+ if((!s->kick.power && elapsed>=0) ||
+    (s->kick.power && elapsed>s->kick.hold+76 && (threatened || elapsed>s->kick.hold+205 || !pick(101)))){
+    s->kick=(Kick){s->age,10+pick(11),threatened?700:395+pick(246)};
+ }
+ for(int k=REACTION-1;k>0;k--)s->boost[k]=s->boost[k-1];
+ s->boost[0]=thrust(s->kick,s->age);
  int old=s->head;
- s->head+=s->speed;
+ s->head+=s->speed+s->boost[0];
  int desired=cap((s->course-s->depth)/53,-136,136);
  s->vertical=follow(s->vertical,desired,4);
  s->depth+=s->vertical;
@@ -78,6 +96,7 @@ static void shoal(int g,int center,int dir){
  int head=center<0?(dir>0?-40:span+40):center+dir*(shapes[style][n-1][0]/2);
  *s=(School){.dir=dir,.head=Q(head)*dir,.depth=Q(level),.speed=338,.cruise=338,
              .phase=pick(1024),.band=g&1,.shade=tint,.wait=29+pick(87)};
+ s->kick.start=30+pick(94);
  int paletteID=(int[]){2,3,5,6,1}[tint];
  // Give a school already in view a curved wake on the very first frame.
  for(int j=-2;j<TRACK-2;j++)
@@ -88,7 +107,7 @@ static void shoal(int g,int center,int dir){
     arrive(i,dir,0,level,k?3:4,paletteID,s->speed,0);
     places[i]=(Place){shapes[style][k][0]+pick(5)-2,mirror*(shapes[style][k][1]+pick(5)-2),pick(1024)};
     Pt p=station(s,i);
-    fish[i].x=p.x;fish[i].y=p.y;
+    fish[i].x=p.x;fish[i].y=cap(p.y,Q(13),Q(166));
     swim[i].dx=s->speed;
     fish[i].beat=(s->phase-places[i].behind*3+pick(110))&1023;
  }
