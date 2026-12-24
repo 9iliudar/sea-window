@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+app="build/海窗.app/Contents"
+icons="build/Ocean.iconset"
+mkdir -p "$app/MacOS" "$app/Resources" "$icons"
+python3 -B bake.py "$@"
+compile() { clang -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 -O2 -Ibuild -Isea -Wall -Wextra -Wno-unused-parameter -Werror=implicit-function-declaration "$@"; }
+compile -c Engine.c -o build/Engine.o
+compile -fobjc-arc Artwork.m build/Engine.o -framework Cocoa -o build/art
+build/art
+for n in 16 32 128 256 512;do
+    sips -Z "$n" build/mark.png --out "$icons/icon_$n"x"$n.png" >/dev/null
+    sips -Z "$((n*2))" build/mark.png --out "$icons/icon_$n"x"$n@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$app/Resources/Ocean.icns"
+cp Info.plist "$app/Info.plist"
+compile -fobjc-arc App.m build/Engine.o -framework Cocoa -framework QuartzCore -o "$app/MacOS/SeaWindow"
+codesign --force --sign - "build/海窗.app"
+codesign --verify --strict --deep "build/海窗.app"
+if [[ " $* " == *" --test "* ]];then
+    compile -fobjc-arc -DTESTING App.m build/Engine.o -framework Cocoa -framework QuartzCore -framework ImageIO -o build/test
+fi

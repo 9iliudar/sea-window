@@ -1,0 +1,383 @@
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#import "Engine.h"
+#import "growth.h"
+
+static CGFloat clamp(CGFloat v, CGFloat a, CGFloat b){return MAX(a,MIN(v,b));}
+static NSScreen *nearestScreen(NSPoint pt){
+    CGFloat best=CGFLOAT_MAX;
+    NSScreen *result=NSScreen.mainScreen;
+    for(NSScreen *s in NSScreen.screens){
+        NSRect f=s.frame;
+        CGFloat dist=hypot(pt.x-clamp(pt.x,NSMinX(f),NSMaxX(f)),pt.y-clamp(pt.y,NSMinY(f),NSMaxY(f)));
+        if(dist<best){best=dist; result=s;}
+    }
+    return result;
+}
+static NSRect fit(NSRect f, NSScreen *screen){
+    NSRect usable=NSInsetRect(screen.visibleFrame,4,4);
+    CGFloat h=round(clamp(NSHeight(f),128,MIN(780,MIN(NSWidth(usable),NSHeight(usable)))));
+    CGFloat w=round(clamp(NSWidth(f),h,NSWidth(usable)));
+    return NSMakeRect(round(clamp(f.origin.x,NSMinX(usable),NSMaxX(usable)-w)),
+                      round(clamp(f.origin.y,NSMinY(usable),NSMaxY(usable)-h)),w,h);
+}
+static NSRect reframe(NSRect f, NSScreen *screen, CGFloat w, CGFloat h){
+    NSRect usable=NSInsetRect(screen.visibleFrame,4,4);
+    CGFloat x=NSMidX(f)-w/2, y=NSMidY(f)-h/2;
+    if(NSMaxX(usable)-NSMaxX(f)<24)x=NSMaxX(f)-w;
+    else if(NSMinX(f)-NSMinX(usable)<24)x=NSMinX(f);
+    if(NSMinY(f)-NSMinY(usable)<24)y=NSMinY(f);
+    return fit(NSMakeRect(x,y,w,h),screen);
+}
+static NSImage *barMark(void){
+    NSImage *im=[NSImage imageWithSize:NSMakeSize(24,18) flipped:NO drawingHandler:^BOOL(NSRect r){
+        [NSColor.blackColor set];
+        NSBezierPath *p=NSBezierPath.bezierPath;
+        p.lineWidth=1.55; p.lineCapStyle=NSLineCapStyleRound; p.lineJoinStyle=NSLineJoinStyleRound;
+        for(int d=-1;d<=1;d+=2){
+            [p moveToPoint:NSMakePoint(12+d*10.75,14)];
+            [p lineToPoint:NSMakePoint(12+d*9,10)];
+            [p lineToPoint:NSMakePoint(12+d*7.4,14.4)];
+            [p moveToPoint:NSMakePoint(12+d*9,10)];
+            [p lineToPoint:NSMakePoint(12+d*5.6,7)];
+            [p moveToPoint:NSMakePoint(12+d*4,5.6)];
+            [p lineToPoint:NSMakePoint(12+d*7.3,3.2)];
+            [p moveToPoint:NSMakePoint(12+d*2.1,5.4)];
+            [p lineToPoint:NSMakePoint(12+d*3.2,2.4)];
+            [NSBezierPath fillRect:NSMakeRect(11.25+d*2.5,9,1.5,4)];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(10.4+d*2.5,11.6,3.2,3.2)] fill];
+        }
+        [p stroke]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(6,4.3,12,6.2)] fill];
+        return YES;
+    }];
+    im.template=YES;
+    return im;
+}
+@class WindowView;
+@interface OceanApp : NSObject <NSApplicationDelegate,NSMenuDelegate>
+@property(nonatomic,strong) NSPanel *panel;
+@property(nonatomic,strong) WindowView *scene;
+@property(nonatomic,strong) NSStatusItem *item;
+@property(nonatomic,strong) NSUserDefaults *prefs;
+@property(nonatomic,strong) NSTimer *timer;
+@property(nonatomic) BOOL paused,clear,through,pinned,asleep;
+@property(nonatomic) uint32_t lastProgress;
+@property(nonatomic) CFTimeInterval lastTime;
+-(void)give:(id)sender;
+-(void)rememberFrame;
+-(NSMenu*)controls;
+@end
+@interface OceanPanel : NSPanel
+@end
+@implementation OceanPanel
+-(BOOL)canBecomeKeyWindow{return NO;}
+-(BOOL)canBecomeMainWindow{return NO;}
+@end
+@interface WindowView : NSView
+@property(nonatomic,weak) OceanApp *owner;
+@property(nonatomic) NSPoint down;
+@property(nonatomic) NSRect original;
+@property(nonatomic) NSInteger edge;
+@property(nonatomic) BOOL moving,scaling,tracking;
+@end
+@implementation WindowView
+-(BOOL)acceptsFirstMouse:(NSEvent*)event{return YES;}
+-(BOOL)mouseDownCanMoveWindow{return NO;}
+-(void)setFrameSize:(NSSize)size{
+    [super setFrameSize:size];
+    if(self.owner && size.height>0)setOceanAspect(size.width/size.height);
+    self.needsDisplay=YES;
+}
+-(void)drawRect:(NSRect)rect{
+    CGContextRef c=NSGraphicsContext.currentContext.CGContext;
+    CGContextClearRect(c,self.bounds);
+    CGFloat radius=NSHeight(self.bounds)*.085;
+    if(!self.owner.clear){
+        NSBezierPath *edge=[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius];
+        [edge addClip];
+        [NSColor.blackColor setFill];NSRectFill(self.bounds);
+    }else if(!self.owner.through){
+        // Keep the resize and drag areas clickable between transparent glyphs.
+        [[NSColor colorWithWhite:0 alpha:.012] setFill];NSRectFill(self.bounds);
+    }
+    drawOcean(c,self.bounds);
+}
+-(void)resetCursorRects{
+    CGFloat w=NSWidth(self.bounds),h=NSHeight(self.bounds);
+    [self addCursorRect:NSMakeRect(12,23,w-24,h-23) cursor:NSCursor.openHandCursor];
+    [self addCursorRect:NSMakeRect(12,0,w-35,23) cursor:NSCursor.openHandCursor];
+    [self addCursorRect:NSMakeRect(0,0,12,h) cursor:NSCursor.resizeLeftRightCursor];
+    [self addCursorRect:NSMakeRect(w-12,23,12,h-23) cursor:NSCursor.resizeLeftRightCursor];
+    [self addCursorRect:NSMakeRect(NSWidth(self.bounds)-23,0,23,23) cursor:NSCursor.crosshairCursor];
+}
+-(void)rightMouseDown:(NSEvent*)event{
+    [NSMenu popUpContextMenu:[self.owner controls] withEvent:event forView:self];
+}
+-(void)mouseDown:(NSEvent*)event{
+    if(event.modifierFlags & NSEventModifierFlagControl){[self rightMouseDown:event];return;}
+    self.tracking=YES;self.moving=NO;
+    self.original=self.window.frame;
+    self.down=[self.window convertPointToScreen:event.locationInWindow];
+    CGFloat x=event.locationInWindow.x;
+    self.edge=x<12?-1:x>=NSWidth(self.bounds)-12?1:0;
+    self.scaling=event.locationInWindow.x>=NSWidth(self.bounds)-23 && event.locationInWindow.y<23;
+}
+-(void)mouseDragged:(NSEvent*)event{
+    if(!self.tracking)return;
+    NSPoint pt=[self.window convertPointToScreen:event.locationInWindow];
+    CGFloat dx=pt.x-self.down.x,dy=pt.y-self.down.y;
+    if(!self.moving && hypot(dx,dy)<3)return;
+    self.moving=YES;
+    NSRect f=self.original;
+    if(self.scaling || self.edge){
+        NSScreen *screen=nearestScreen(NSMakePoint(NSMidX(f),NSMidY(f)));
+        NSRect area=NSInsetRect(screen.visibleFrame,4,4);
+        if(self.scaling){
+            CGFloat ratio=NSWidth(f)/NSHeight(f);
+            CGFloat limit=MIN(780,MIN(NSMaxY(f)-NSMinY(area),(NSMaxX(area)-NSMinX(f))/ratio));
+            CGFloat h=clamp(NSHeight(f)+(fabs(dx/ratio)>fabs(dy)?dx/ratio:-dy),128,limit);
+            f.origin.y=NSMaxY(f)-h; f.size=NSMakeSize(h*ratio,h);
+        }else{
+            CGFloat fixed=self.edge<0?NSMaxX(f):NSMinX(f);
+            CGFloat limit=self.edge<0?fixed-NSMinX(area):NSMaxX(area)-fixed;
+            f.size.width=clamp(NSWidth(f)+self.edge*dx,NSHeight(f),limit);
+            if(self.edge<0)f.origin.x=fixed-NSWidth(f);
+        }
+        [self.window setFrame:fit(f,screen) display:YES];
+        [self.window invalidateCursorRectsForView:self];
+    }else{
+        [NSCursor.closedHandCursor set];
+        f=NSOffsetRect(f,dx,dy);
+        [self.window setFrameOrigin:f.origin];
+    }
+}
+-(void)mouseUp:(NSEvent*)event{
+    if(!self.tracking)return;
+    self.tracking=NO;
+    if(!self.moving){if(!self.edge && !self.scaling)[self.owner give:nil];return;}
+    NSRect f=self.window.frame;
+    [self.window setFrame:fit(f,nearestScreen(NSMakePoint(NSMidX(f),NSMidY(f)))) display:YES];
+    [self.window invalidateCursorRectsForView:self];
+    [self.owner rememberFrame];
+}
+@end
+
+@implementation OceanApp
+-(void)saveCrab{
+    uint32_t now=growth();
+    if(now!=self.lastProgress){
+        [self.prefs setInteger:now forKey:@"growth"];
+        self.lastProgress=now;
+    }
+}
+-(void)rememberFrame{
+    [self.prefs setObject:NSStringFromRect(self.panel.frame) forKey:@"placement"];
+}
+-(void)correctFrame{
+    NSRect f=self.panel.frame;
+    [self.panel setFrame:fit(f,nearestScreen(NSMakePoint(NSMidX(f),NSMidY(f)))) display:YES];
+    [self.panel invalidateCursorRectsForView:self.scene];
+}
+-(void)corner:(id)sender{
+    NSScreen *s=NSScreen.mainScreen?:NSScreen.screens.firstObject;
+    NSRect bounds=s.visibleFrame;
+    [self.panel setFrame:fit(NSMakeRect(NSMaxX(bounds)-740,NSMinY(bounds)+20,720,240),s) display:YES];
+    self.through=NO; [self applyOptions];[self show];[self rememberFrame];
+}
+-(void)place:(NSRect)f{
+    [self.panel setFrame:f display:YES];
+    [self.panel invalidateCursorRectsForView:self.scene];[self rememberFrame];
+}
+-(void)resize:(NSMenuItem*)sender{
+    NSRect f=self.panel.frame;
+    CGFloat height=sender.tag;
+    [self place:reframe(f,self.panel.screen?:NSScreen.mainScreen,height*NSWidth(f)/NSHeight(f),height)];
+}
+-(void)widen:(NSMenuItem*)sender{
+    NSScreen *s=self.panel.screen?:NSScreen.mainScreen;
+    NSRect f=self.panel.frame;
+    CGFloat w=sender.tag?sender.tag*NSHeight(f):NSWidth(s.visibleFrame)-8;
+    [self place:reframe(f,s,w,NSHeight(f))];
+}
+-(void)nextDisplay:(id)sender{
+    NSArray *screens=NSScreen.screens;
+    if(screens.count<2)return;
+    NSScreen *current=self.panel.screen?:NSScreen.mainScreen;
+    NSScreen *other=screens[([screens indexOfObject:current]+1)%screens.count];
+    NSRect area=other.visibleFrame,f=self.panel.frame;
+    if(NSWidth(f)>=NSWidth(current.visibleFrame)-8)f.size.width=NSWidth(area)-8;
+    f.origin=NSMakePoint(NSMaxX(area)-NSWidth(f)-20,NSMinY(area)+20);
+    [self place:fit(f,other)];
+}
+-(void)applyOptions{
+    self.panel.ignoresMouseEvents=self.through;
+    self.panel.level=self.pinned?NSFloatingWindowLevel:NSNormalWindowLevel;
+    self.panel.hasShadow=!self.clear;
+    [self.panel invalidateShadow];
+    self.scene.needsDisplay=YES;
+    [self.prefs setBool:self.through forKey:@"pass"];
+    [self.prefs setBool:self.clear forKey:@"clear"];
+    [self.prefs setBool:self.pinned forKey:@"top"];
+}
+-(void)setUp:(uint32_t)seed{
+    [self.prefs registerDefaults:@{@"top":@YES,@"growth":@(ORIGINAL_GROWTH)}];
+    self.pinned=[self.prefs boolForKey:@"top"];
+    self.through=[self.prefs boolForKey:@"pass"];
+    self.clear=[self.prefs boolForKey:@"clear"];
+    uint32_t g=(uint32_t)[self.prefs integerForKey:@"growth"];
+    if((g>>24)>10)g=ORIGINAL_GROWTH;
+    beginOcean(seed,g);[self saveCrab];
+    NSRect area=NSScreen.mainScreen.visibleFrame;
+    NSRect f=NSMakeRect(NSMaxX(area)-740,NSMinY(area)+20,720,240);
+    NSString *placement=[self.prefs stringForKey:@"placement"];
+    if(placement.length){
+        NSRect saved=NSRectFromString(placement);
+        if(!NSIsEmptyRect(saved))f=saved;
+    }
+    NSScreen *destination=nearestScreen(NSMakePoint(NSMidX(f),NSMidY(f)));
+    if(![self.prefs boolForKey:@"wideV2"] && NSWidth(f)==NSHeight(f))
+        f=reframe(f,destination,NSHeight(f)*3,NSHeight(f));
+    NSWindowStyleMask style=NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel;
+    self.panel=[[OceanPanel alloc] initWithContentRect:fit(f,destination) styleMask:style backing:NSBackingStoreBuffered defer:NO];
+    self.panel.releasedWhenClosed=NO;
+    self.panel.title=@"海窗";
+    self.panel.opaque=NO;self.panel.backgroundColor=NSColor.clearColor;
+    self.panel.hidesOnDeactivate=NO; self.panel.becomesKeyOnlyIfNeeded=YES;
+    self.panel.restorable=NO;
+    self.panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorIgnoresCycle;
+    self.scene=[[WindowView alloc] initWithFrame: NSMakeRect(0,0,NSWidth(self.panel.frame),NSHeight(self.panel.frame))];
+    self.scene.owner=self;
+    self.scene.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    self.panel.contentView=self.scene;
+    self.scene.wantsLayer=YES;
+    self.scene.layerContentsRedrawPolicy=NSViewLayerContentsRedrawDuringViewResize;
+    setOceanAspect(NSWidth(self.scene.bounds)/NSHeight(self.scene.bounds));
+    [self rememberFrame];
+    [self.prefs setBool:YES forKey:@"wideV2"];
+    [self applyOptions];
+    advanceOcean(1);
+}
+-(void)applicationDidFinishLaunching:(NSNotification*)note{
+    self.prefs=NSUserDefaults.standardUserDefaults;
+    [self setUp:arc4random()];
+    self.item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+    self.item.button.image=barMark();
+    self.item.button.toolTip=@"海窗 · 点击管理桌面鱼缸";
+    self.item.menu=[[NSMenu alloc] initWithTitle:@"海窗"];
+    self.item.menu.delegate=self;
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceScreensDidSleepNotification object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(wake:) name:NSWorkspaceScreensDidWakeNotification object:nil];
+    [self show];
+}
+-(void)applicationDidChangeScreenParameters:(NSNotification*)note{if(self.panel)[self correctFrame];}
+-(BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible{
+    if(self.panel){
+        self.through=NO;[self applyOptions];[self correctFrame];[self show];
+    }
+    return YES;
+}
+-(void)applicationWillTerminate:(NSNotification*)note{
+    [self saveCrab];[self rememberFrame];[self.timer invalidate];
+}
+-(void)sleep:(NSNotification*)note{self.asleep=YES;[self saveCrab];[self schedule];}
+-(void)wake:(NSNotification*)note{self.asleep=NO;[self schedule];}
+-(void)schedule{
+    [self.timer invalidate]; self.timer=nil;
+    if(!self.panel.visible || self.paused || self.asleep)return;
+    self.lastTime=CACurrentMediaTime();
+    self.timer=[NSTimer timerWithTimeInterval:0.04 target:self selector:@selector(frame:) userInfo:nil repeats:YES];
+    self.timer.tolerance=0.003;
+    [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
+}
+-(void)frame:(NSTimer*)timer{
+    double now=CACurrentMediaTime();
+    int steps=MAX(1,MIN(3,(int)round((now-self.lastTime)*25.)));
+    self.lastTime=now;
+    advanceOcean(steps);[self saveCrab];
+    self.scene.needsDisplay=YES;
+}
+-(void)show{
+    [self.panel orderFrontRegardless];[self schedule];self.scene.needsDisplay=YES;
+}
+-(void)resume{
+    if(self.paused){self.paused=NO;[self schedule];}
+    if(!self.panel.visible)[self show];
+}
+-(void)give:(id)sender{[self resume];feed(0);}
+-(void)nap:(id)sender{[self resume];request_ambush();}
+-(void)summon:(id)sender{[self resume];call_horse();}
+-(void)pause:(id)sender{self.paused=!self.paused;[self schedule];}
+-(void)pin:(id)sender{self.pinned=!self.pinned;[self applyOptions];}
+-(void)glass:(id)sender{self.clear=!self.clear;[self applyOptions];}
+-(void)pass:(id)sender{self.through=!self.through;[self applyOptions];}
+-(void)toggle:(id)sender{
+    if(self.panel.visible){[self.panel orderOut:nil];[self schedule];}
+    else [self show];
+}
+-(void)quit:(id)sender{[NSApp terminate:nil];}
+-(void)menuNeedsUpdate:(NSMenu*)menu{[self populate:menu];}
+-(NSMenu*)controls{
+    NSMenu *m=[[NSMenu alloc] initWithTitle:@"海窗"];
+    [self populate:m];return m;
+}
+-(void)populate:(NSMenu*)m{
+    [m removeAllItems];m.autoenablesItems=NO;
+    NSMenuItem *(^add)(NSString *,SEL,NSString *)=^NSMenuItem*(NSString *title,SEL action,NSString *symbol){
+        NSMenuItem *entry=[m addItemWithTitle:title action:action keyEquivalent:@""];
+        entry.target=self; entry.enabled=(action!=NULL);
+        if(symbol)entry.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+        return entry;
+    };
+    uint32_t g=growth();
+    NSArray *moods=@[@"漫步中",@"装睡中",@"偷看小鱼",@"出钳了",@"抓到了",@"扑空了",@"躲避中",@"挥钳中",@"海马点头"];
+    NSString *state=self.paused||!self.panel.visible?@"休息中":moods[display_mood()];
+    add([NSString stringWithFormat:@"海窗  ·  %@",state],NULL,nil);
+    add([NSString stringWithFormat:@"小螃蟹吃了 %u 顿   ·   捕猎经验 %u/10",g&0xffffff,g>>24],NULL,nil);
+    [m addItem:NSMenuItem.separatorItem];
+    add(@"投喂一颗星",@selector(give:),@"star");
+    add(@"装睡伏击",@selector(nap:),@"moon.zzz");
+    add(@"唤海马",@selector(summon:),@"water.waves");
+    [m addItem:NSMenuItem.separatorItem];
+    NSMenuItem *width=add(@"横向视野",NULL,@"arrow.left.and.right");
+    NSMenu *ratios=[[NSMenu alloc] initWithTitle:@"横向视野"];
+    width.enabled=YES;width.submenu=ratios;
+    NSScreen *screen=self.panel.screen?:NSScreen.mainScreen;
+    CGFloat available=NSWidth(screen.visibleFrame)-8,h=NSHeight(self.panel.frame);
+    NSArray *names=@[@"正方形  1∶1",@"宽屏  2∶1",@"全景  3∶1",@"超宽  5∶1",@"铺满屏宽"];
+    for(NSNumber *n in @[@1,@2,@3,@5,@0]){
+        NSMenuItem *v=[ratios addItemWithTitle:names[ratios.numberOfItems] action:@selector(widen:) keyEquivalent:@""];
+        v.tag=n.integerValue;v.target=self;
+        v.state=NSWidth(self.panel.frame)==(v.tag?h*v.tag:available);
+    }
+    NSMenuItem *dimensions=add(@"浮窗高度",NULL,@"arrow.up.and.down");
+    NSMenu *sizes=[[NSMenu alloc] initWithTitle:@"浮窗高度"];
+    dimensions.enabled=YES;dimensions.submenu=sizes;
+    for(NSNumber *n in @[@144,@180,@240,@320,@434,@560]){
+        NSString *size=[NSString stringWithFormat:@"%@ 点%@",n,n.intValue==240?@"   默认":@""];
+        NSMenuItem *v=[sizes addItemWithTitle:size action:@selector(resize:) keyEquivalent:@""];
+        v.tag=n.integerValue;v.target=self;v.state=(v.tag==h);
+    }
+    if(NSScreen.screens.count>1)add(@"移到另一块屏幕",@selector(nextDisplay:),@"display.2");
+    add(@"保持置顶",@selector(pin:),nil).state=self.pinned;
+    add(@"透明背景",@selector(glass:),nil).state=self.clear;
+    add(@"鼠标穿透",@selector(pass:),nil).state=self.through;
+    add(@"移回右下角",@selector(corner:),@"arrow.down.right.square");
+    [m addItem:NSMenuItem.separatorItem];
+    if(self.panel.visible)add(self.paused?@"继续游动":@"暂停游动",@selector(pause:),self.paused?@"play":@"pause");
+    add(self.panel.visible?@"隐藏海窗":@"显示海窗",@selector(toggle:),self.panel.visible?@"eye.slash":@"eye");
+    [m addItem:NSMenuItem.separatorItem];
+    add(@"退出海窗",@selector(quit:),@"power");
+}
+@end
+
+#ifdef TESTING
+#include "Tests.inc"
+#else
+int main(void){@autoreleasepool{
+    NSApplication *app=NSApplication.sharedApplication;
+    __attribute__((objc_precise_lifetime)) OceanApp *controller=[OceanApp new];
+    app.delegate=controller;
+    [app run];
+    return 0;
+}}
+#endif

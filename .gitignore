@@ -1,0 +1,15 @@
+# macOS and local build products
+.DS_Store
+/build/
+*.app/
+*.zip
+*.dmg
+__pycache__/
+*.py[cod]
+# Personal snapshots and local device settings
+/sea/crab-growth.json
+**/calibration.json
+/使用说明.md
+*.bin
+.env
+.env.*
