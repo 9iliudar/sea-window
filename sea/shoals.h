@@ -104,7 +104,7 @@ static void shoal(int g,int center,int dir){
  s->depth+=sn(s->phase)*8;
  for(int k=0;k<n;k++){
     int i=firstMember(g)+k;
-    arrive(i,dir,0,level,k?3:4,paletteID,s->speed,0);
+    arrive(i,dir,0,level,k?FUSILIER:LARGE_FUSILIER,paletteID,s->speed,0);
     places[i]=(Place){shapes[style][k][0]+pick(5)-2,mirror*(shapes[style][k][1]+pick(5)-2),pick(1024)};
     Pt p=station(s,i);
     fish[i].x=p.x;fish[i].y=cap(p.y,Q(13),Q(166));
@@ -154,7 +154,7 @@ static void schoolTick(void){
 }
 static void visitor(int i,int opening){
  int dir=signPick();
- arrive(i,dir,-38,129+pick(36),3+pick(2),pick(7),213+pick(130),6+pick(9));
+ arrive(i,dir,-38,129+pick(36),FUSILIER+pick(2),2,213+pick(130),6+pick(9));
  if(opening){
     int count=population()-EXTRA;
     fish[i].x=Q((i-EXTRA+1)*span/(count+1)+pick(55)-27);

@@ -46,14 +46,16 @@ static void schooling(int i,int *speed,int *y){
     Fish b=fish[BIG];
     int d=ab(b.x-p->x)/256-halfw[b.kind];
     int gap=halfh[b.kind]+halfh[p->kind]+17;
-    if(d<185 && ab(target-b.y)<Q(gap+44)){
+    // A motionless grouper is harder for the school to spot.
+    int notice=hunter.cover && swim[BIG].dx<95?42:185;
+    if(d<notice && ab(target-b.y)<Q(gap+44)){
        int side=b.y<Q(52)?1:b.y>Q(125)?-1:(target<b.y?-1:1);
        if(!a->side)a->side=side;
        if(!a->panic)side=a->side;
        // Fan along each flank instead of queuing on the same tangent.
        int arc=gap+cap(6+side*places[i].across/2,0,18);
        int edge=side>0?max(target,b.y+Q(arc)):min(target,b.y-Q(arc));
-       target=lerp(target,edge,256-impulse(d,23,183));
+       target=lerp(target,edge,256-impulse(d,9,notice));
        vx+=cap(104-d,0,100);
     }else if(!a->panic)a->side=0;
  }else if(!a->panic)a->side=0;
@@ -86,7 +88,7 @@ static int soloKick(int i){
 static void passAhead(int i,int *speed,int *y){
  Fish f=fish[i];
  int best=160,side=0,edge=0;
- for(int j=0;j<i;j++)if(active(j)){
+ for(int j=0;j<i;j++)if(exposed(j)){
     Fish b=fish[j];
     int distance=(b.x-f.x)*f.dir/256-halfw[b.kind]-halfw[f.kind];
     if(distance<0 || distance>=best)continue;
@@ -116,15 +118,16 @@ static void moveSmall(int i){
    Fish b=fish[BIG];
    int d=ab(b.x-p->x)/256-halfw[b.kind];
    int gap=halfh[b.kind]+halfh[p->kind]+14;
-   if(d<72 && ab(y-b.y)<Q(gap)){
+    int notice=hunter.cover && swim[BIG].dx<95?28:72;
+    if(d<notice && ab(y-b.y)<Q(gap)){
       int side=a->side;
       if(!side)side=a->side=(p->y<b.y?-1:1);
-      y=lerp(y,b.y+side*Q(gap),256-impulse(d,0,72));
+      y=lerp(y,b.y+side*Q(gap),256-impulse(d,0,notice));
       if(b.dir==p->dir)speed+=70;
-   }else if(d>=72 && !panic)a->side=0;
+   }else if(d>=notice && !panic)a->side=0;
  }
  // Keep individual letters readable when paths cross.
- if(!selected)for(int j=1;j<i;j++)if(active(j)){
+ if(!selected)for(int j=1;j<i;j++)if(exposed(j)){
     Fish b=fish[j];int gap=halfh[p->kind]+halfh[b.kind]+6;
     int sep=ab(p->x-b.x)/256;
     int d=sep-halfw[p->kind]-halfw[b.kind];
@@ -157,13 +160,20 @@ static void moveSmall(int i){
        speed-=curiosity/4;
     }
  }
+ // Disturbed sand draws a few bold bottom feeders. Leave schools together.
+ if(crab.mode==DIG && !grouped && !panic && !selected && fry(i) &&
+    a->caution<52 && p->y>Q(118) && crab.age>10){
+    int approach=(crab.x-p->x)*p->dir/256;
+    int interest=pulse(approach,4,26,66,124);
+    y=lerp(y,Q(160)+sn(phase)*3,interest*3/4);
+    speed-=interest/5;
+ }
  if(!panic && foodLeft>0 && !selected && fry(i)){
     int d=(goal.x-p->x)*p->dir;
     if(d>0 && d<Q(68) && ab(goal.y-p->y)<Q(45))y=lerp(y,goal.y,135);
  }
  int burst=grouped?pods[(i-SCHOOL)/MEMBERS].boost[reaction(i)]:fry(i)?soloKick(i):0;
  if(!panic)speed+=burst;
- if(i==SWIFT && !selected)passAhead(i,&speed,&y);
  if(panic){
     speed+=max(burst,min(panic,17)*39);
     y+=a->side*min(panic,16)*Q(3);
@@ -171,13 +181,13 @@ static void moveSmall(int i){
  }
  if(a->alert)a->alert--;
  int want=cap(y,Q(13),Q(166))-p->y;
- int limit=panic?668:i==SWIFT?585:grouped && burst?405:320;
- int vy=cap(want/(panic?4:i==SWIFT?6:8),-limit,limit);
- a->dy=follow(a->dy,vy,panic?123:i==SWIFT?75:39);
+ int limit=panic?668:grouped && burst?405:320;
+ int vy=cap(want/(panic?4:8),-limit,limit);
+ a->dy=follow(a->dy,vy,panic?123:39);
  // A startled fish can still have escape velocity after panic ends.
  // Brake near the upper and lower limits rather than overshooting them.
  a->dy=cap(a->dy,-max(0,(p->y-Q(10))/3),max(0,(Q(173)-p->y)/3));
- int accel=i==SWIFT?257:panic?161:burst?129:49;
+ int accel=panic?161:burst?129:49;
  a->dx=follow(a->dx,speed,speed>a->dx?accel:max(65,accel*2/3));
  p->x+=a->dx*p->dir;p->y+=a->dy;
  int pitch=cap(fry(i)?(a->dy*206/max(a->dx,264)):a->dy/4,-105,105);
@@ -185,32 +195,86 @@ static void moveSmall(int i){
  p->beat=(p->beat+19+min(75,a->dx/21)+(panic?22:0))&1023;
  a->age++;
 }
+#include "neighbors.h"
+// A missed short strike can end with the grouper finning back into
+// shelter, still facing the prey. A longer pursuit takes it past the reef.
+static void breakOff(int rest){
+ if(hunter.ledge && hunter.locked && pick(4)){
+    int distance=(fish[BIG].x-hunter.ledge)*fish[BIG].dir;
+    if(distance>Q(6) && distance<Q(79))hunter.returning=1;
+ }
+ hunter.target=-1;hunter.locked=0;hunter.rest=rest;
+}
 static void moveBig(void){
  Fish *p=fish;Swim *a=swim;
  Pt mouth=lip(*p);
  if(hunter.hit)hunter.hit--;
  if(hunter.miss)hunter.miss--;
  if(hunter.rest)hunter.rest--;
- if(hunter.spout>=0)hunter.spout++;
- if(p->kind==6 && hunter.spout<0 && ab(p->x-Q(span/2))<Q(41) && pick(15)==0)hunter.spout=0;
- if(!sameFish(hunter.target,hunter.id))hunter.target=-1;
- if(p->kind!=6 && !hunter.rest && hunter.target<0 && mouth.x>0 && mouth.x<Q(span-1)){
+ int aim=a->home+sn(a->phase+a->age*5)*a->amp;
+ int speed=a->speed;
+ int whale=p->kind==HUMPBACK,stalker=p->kind==GROUPER;
+ if(whale){
+    if(!a->action && !a->visit && visible(BIG) && !pick(322))a->action=92;
+    if(a->action){
+       aim=Q(30);
+       if(p->y<=Q(34))a->visit=1;
+       a->action--;
+    }
+ }
+ if(hunter.target>=0 && (!sameFish(hunter.target,hunter.id) || !fry(hunter.target))){
+    breakOff(24);
+ }
+ int visiting=!hunter.returning && !whale && (hunter.station || !hunter.cover || a->dx>=95) && clinicVisit(&aim,&speed);
+ int waiting=0;
+ if(hunter.returning){
+    int gap=(hunter.ledge-p->x)*p->dir;
+    waiting=1;
+    speed=cap(gap/7,-368,0);
+    aim=a->anchor;
+    if(gap>=-Q(2) && ab(a->dx)<96){
+       hunter.returning=0;hunter.rest=10+pick(28);
+    }
+ }
+ if(stalker && !waiting && hunter.ambush && !visiting && hunter.target<0 && !hunter.rest){
+    // Select an actual ledge in front. Lie just behind its lip so that
+    // there is still room for a strike on the visible side of the reef.
+    int best=span+200;hunter.cover=0;
+    for(int j=0;j<bay.count;j++){
+       int cover=cap(bay.ledge[j]-p->dir*31,55,span-56);
+       int gap=(Q(cover)-p->x)*p->dir/256;
+       if(gap>=-4 && gap<best){best=gap;hunter.cover=j+1;}
+    }
+    if(!hunter.cover)hunter.ambush=0;
+    else{
+       if(best<96){
+          aim=Q(bay.height[hunter.cover-1]-41);
+          speed=cap(best*26,0,speed);
+       }
+       if(best<5 && a->dx<95){
+          hunter.ambush--;
+          if(!hunter.ambush)hunter.cover=0;
+       }else waiting=1;
+    }
+ }
+ if(!whale && !visiting && !waiting && !hunter.rest && hunter.target<0 && mouth.x>0 && mouth.x<Q(span-1)){
    int best=145,who=-1;
    for(int i=LOW;i<N;i++)if(fry(i)&&visible(i)&&i!=crab.target&&!swim[i].panic){
       int ahead=(fish[i].x-mouth.x)*p->dir/256;
       int dy=ab(fish[i].y-mouth.y)/256;
-      if(ahead<21 || ahead>100 || dy>55 || fish[i].y>Q(155))continue;
-      int cost=ab(ahead-44)+dy*2+pick(16);
+      if(ahead<15 || ahead>(stalker?69:140) || dy>(stalker?36:60) || fish[i].y>Q(158))continue;
+      int cost=ab(ahead-(stalker?37:75))+dy*2+pick(16);
+      if(!stalker && inSchool(i))cost-=ab(places[i].across)+places[i].behind/12;
       if(cost<best){who=i;best=cost;}
    }
    if(who>=0){
+     hunter.ledge=hunter.cover?p->x:0;
+     a->anchor=aim;
      hunter.target=who;hunter.id=fish[who].pass;hunter.age=0;
-     hunter.delay=8+pick(14);hunter.locked=0;
+     hunter.delay=stalker?2+pick(7):6+pick(11);hunter.locked=0;hunter.ambush=0;hunter.cover=0;
      swim[who].alert=hunter.delay+9;
    }
  }
- int aim=a->home+sn(a->phase+a->age*5)*a->amp;
- int speed=a->speed;
  if(hunter.target>=0){
     int i=hunter.target;
     Fish f=fish[i];hunter.age++;
@@ -218,23 +282,27 @@ static void moveBig(void){
     int burst=hunter.age>hunter.delay || gap<Q(31);
     if(burst)hunter.locked++;
     if(!hunter.locked){
-       aim=f.y;speed=min(speed,262);
+       aim=f.y;speed=stalker?0:min(speed,298);
+       if(!stalker && inSchool(i)){
+          int flank=places[i].across;
+          aim+=Q(flank==0?(p->y<f.y?-17:17):cap(flank,-23,23));
+       }
     }else{
-       aim=f.y;speed=913;
+       aim=f.y+swim[i].dy*(stalker?2:6);speed=stalker?1240:1070;
        if(gap<Q(34) && !swim[i].panic && pick(100)<(swim[i].caution+12)/11){
           startle(i,f.y>Q(99)?-1:1,29+pick(17));
           scatter(f.x,f.y,i);
        }
     }
-    if(!visible(i) || gap<-Q(13) || hunter.locked>45 || hunter.age>65){
-       hunter.target=-1;hunter.rest=52+pick(41);hunter.miss=23;
+    if(!visible(i) || gap<-Q(13) || hunter.locked>(stalker?23:51) || hunter.age>65){
+       breakOff(52+pick(41));hunter.miss=23;
     }
  }
- int desired=cap(aim,Q(36),Q(128));
+ int desired=cap(aim,Q(whale?30:36),Q(134));
  int vertical=cap((desired-p->y)/9,-314,314);
  a->dy=follow(a->dy,vertical,35);
- a->dx=follow(a->dx,speed,81);
+ a->dx=follow(a->dx,speed,stalker && (hunter.target>=0 || hunter.returning)?171:81);
  p->x+=p->dir*a->dx;p->y+=a->dy;
- p->tilt=cap(a->dy/5,-50,50);p->beat=(p->beat+(p->kind==6?11:19)+a->dx/40)&1023;
+ p->tilt=cap(a->dy/5,-50,50);p->beat=(p->beat+(whale?11:ab(a->dx)<85?5:19)+ab(a->dx)/40)&1023;
  a->age++;
 }

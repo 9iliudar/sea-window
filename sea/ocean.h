@@ -37,31 +37,41 @@ static void mouthContact(void){
  if(!active(BIG)||!hunter.locked||!sameFish(i,hunter.id))return;
  Pt p=lip(fish[0]);Fish f=fish[i];
  if(ab(f.x-p.x)>Q(8) || ab(f.y-p.y)>Q(12))return;
- if(i==crab.target || !visible(i))return;
+ if(i==crab.target || !visible(i) || !fry(i))return;
 #ifdef HOST
  assert(fry(i) && f.pass==hunter.id && i!=crab.target);
 #endif
  retire(i);scatter(f.x,f.y,i);
- hunter.target=-1;hunter.hit=20;hunter.rest=60+pick(40);
+ hunter.target=-1;hunter.locked=0;hunter.hit=20;hunter.rest=60+pick(40);
  release(p,1,f.dir);release(p,0,-f.dir);
 }
 static void food(void){
  if(eating<0)return;
  if(--foodLeft>0){
-   goal.x=follow(goal.x,crab.x,630);
    goal.y+=Q(3);
    // A passing fish can intercept the star with its mouth.
-   for(int i=0;i<N;i++)if(visible(i) && i!=crab.target && i!=hunter.target && visibility(i,fish[i].x,fish[i].y,5)>96){
+   for(int i=LOW;i<N;i++)if(fry(i) && visible(i) && i!=crab.target && i!=hunter.target && visibility(i,fish[i].x,fish[i].y,5)>96){
       Pt m=lip(fish[i]);
       if(ab(m.x-goal.x)<Q(10) && ab(m.y-goal.y)<Q(9) && !swim[i].panic){
-         goal=m;eating=i;foodLeft=0;break;
+         goal=m;eating=i;foodLeft=0;
+         if(crab.mode==BECKON){
+            crab.thief=i;crab.thiefID=fish[i].pass;
+            state(ROBBED);
+         }
+         break;
       }
    }
-   if(foodLeft>0 && goal.y>=crab.y-Q(8)){
-      foodLeft=0;goal=(Pt){crab.x,crab.y};supper();
+   if(foodLeft>0 && crab.mode==BECKON){
+      Pt hand=clawAt(crab.arm);
+      if(ab(hand.x-goal.x)<Q(8) && ab(hand.y-goal.y)<Q(8)){
+         foodLeft=0;supper();
+      }
    }
  }
- if(!foodLeft){release(goal,1,1);release(goal,0,-1);}
+ if(!foodLeft){
+    release(goal,1,1);release(goal,0,-1);
+    if(crab.mode==BECKON && goal.y>=Q(206))state(ROAM);
+ }
  if(foodLeft<-27)eating=-1;
 }
 static void tick(void){
@@ -69,15 +79,15 @@ static void tick(void){
  for(int i=0;i<COUNT(air);i++)if(air[i].life>=0 && ++air[i].life>240)air[i].life=-1;
  visitors();
  if(active(BIG))moveBig();
- for(int i=1;i<N;i++)if(active(i))moveSmall(i);
+ for(int i=1;i<N;i++)if(active(i))moveVisitor(i);
  for(int i=0;i<N;i++)if(active(i)){
     Fish f=fish[i];
     if((f.dir>0?f.x-Q(span-1):-f.x)>Q(18+halfw[f.kind])){
        retire(i);
-       if(!i)hunter=(Hunter){.target=-1,.spout=-1};
+       if(!i)hunter=(Hunter){.target=-1};
        continue;
     }
-    if(visible(i)&&pick(365)==0)release(lip(f),pick(2),f.dir);
+    if(visible(i) && fish[i].kind!=HUMPBACK && fish[i].kind!=YOUNG_WHALE && pick(365)==0)release(lip(f),pick(2),f.dir);
  }
  mouthContact();inhabit();food();horseTick();
  if(horseVisible() && --pony.puff<=0){
@@ -85,6 +95,10 @@ static void tick(void){
     release(p,1,pony.dir);pony.puff=53+seaRoll(121);
  }
  if(hunter.hit==15 || hunter.hit==9)release(lip(fish[0]),1,fish[0].dir);
+ if(crab.mode==PROBE && crab.age==TAP+3){
+    Pt hinge={Q(crab.shell),Q(186)};
+    release(hinge,1,crab.arm);release(hinge,0,-crab.arm);
+ }
  if(crab.mode==CARRY && crab.age==2)release(crab.tip,1,crab.arm);
  if(crab.joy==24 || crab.joy==17)release((Pt){crab.x,crab.y-Q(13)},crab.joy==17,-crab.arm);
 }
@@ -99,9 +113,11 @@ void restore_growth(U value){
 }
 U growth(void){return ((U)crab.skill<<24)|(crab.meals&0xffffffu);}
 unsigned feed(unsigned n){
- (void)n;
- if(foodLeft>0)return 0;
- eating=N;goal=(Pt){crab.x,-Q(7)};foodLeft=72;
+ if(foodLeft>0 || crab.mode==BECKON)return 0;
+ // Drop on the chosen side, within a short sidestep of the crab.
+ int side=n?((int)n<crab.x/256?-1:1):signPick();
+ int reach=min(65,side<0?crab.x/256-10:span-11-crab.x/256);
+ eating=N;goal=(Pt){crab.x+Q(min(reach,42+pick(24)))*side,-Q(7)};foodLeft=72;
  return 1;
 }
 static void reward(void){
@@ -110,10 +126,15 @@ static void reward(void){
     type(goal.x,goal.y,'*',1,LEMON);
     type(goal.x-Q(3),goal.y-Q(9),'.',0,HONEY);
     type(goal.x+Q(2),goal.y-Q(15),'.',0,PEARL);
+ }else if(crab.mode==BECKON && eating==N && foodLeft>=-11){
+    Pt hand=clawAt(crab.arm);
+    int k=impulse(-foodLeft,1,12);
+    type(lerp(hand.x,crab.x,k),lerp(hand.y-Q(6),crab.y+Q(6),k),'*',k>128?0:1,LEMON);
  }else if(eating!=N)heart(goal.x,goal.y-Q(15),-foodLeft);
 }
 static void compose(void){
- water();garden();
- for(int i=N-1;i>=0;i--)if(active(i))drawFish(i);
+ water();garden();burrows();
+ for(int i=N-1;i>=0;i--)if(active(i) && !(i==CLEANER && hunter.cleaning))drawFish(i);
+ if(hunter.cleaning && active(CLEANER))drawFish(CLEANER);
  drawHorse();drawCrab();reactions();reward();
 }

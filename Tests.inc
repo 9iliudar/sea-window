@@ -54,6 +54,7 @@ int main(void){@autoreleasepool{
     drag(app,NSMakePoint(233,7),NSMakePoint(283,-43));
     assert(NSWidth(app.panel.frame)==290);
     NSMenu *m=[app controls];
+    assert([m itemWithTitle:@"此刻的海窗"].submenu.numberOfItems>0);
     assert([m itemWithTitle:@"装睡伏击"].action==@selector(nap:));
     assert([m itemWithTitle:@"唤海马"].action==@selector(summon:));
     [app resize:[[m itemWithTitle:@"浮窗高度"].submenu itemWithTag:240]];

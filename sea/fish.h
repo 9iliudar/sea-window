@@ -13,17 +13,25 @@ static const U palette[][5]={
 static void ink(int i,int dx,int dy,int ch,int size,U c){
  Fish f=fish[i];int x=f.x+dx*f.dir,y=f.y+mul(dx,f.tilt)+dy;
  int light=visibility(i,x,y,4+size*2);
+ if(i==CLEANER && hunter.cleaning)light=256;
+ if(i==BIG && hunter.cleaning && active(CLEANER))
+    light=min(light,50+mul(206,smooth((distanceX(fish+CLEANER,x,y)+3)*23)));
  if(i!=BIG && i!=crab.target && i!=hunter.target)light=mul(light,horseShade(x,y));
  if(i==hunter.target && ab(y-lip(fish[0]).y)<Q(22)){
    int gap=(x-lip(fish[0]).x)*fish[0].dir;
    light=cap((gap+Q(6))/6,0,256);
  }
  if(i==crab.target && (crab.mode==AIM || crab.mode==SNAP))light=max(light,245);
- if(f.kind==3)light=mul(light,inSchool(i)?250:220);
+ if(f.kind==FUSILIER)light=mul(light,inSchool(i)?250:220);
+ if(f.kind==SHRIMPGOBY || f.kind==DARTFISH || f.kind==CHROMIS){
+    int dist=max(ab(x-crab.x)/256-31,(crab.y-y)/256-10);
+    if(i!=crab.target)light=mul(light,34+mul(222,smooth(dist*17)));
+ }
+ light=mul(light,256-swim[i].hide);
  label(x,y,ch,size,fade(c,light),f.dir);
 }
 // A broad, smiling whale made of brackets, tildes and punctuation.
-static void whale(int i,int beat,int hungry){
+static void whale(int i,int beat){
  int kick=sn(beat)*11;
  for(int s=-1;s<=1;s+=2){
    ink(i,-Q(90),kick+s*Q(21),s<0?92:'/',2,AZURE);
@@ -43,16 +51,33 @@ static void whale(int i,int beat,int hungry){
  ink(i,Q(15),Q(12)+sn(beat+250)*3,'/',1,SKY);
  ink(i,Q(71),-Q(20),92,1,SKY);
  ink(i,Q(57),-Q(4),t%103<5?'^':'O',2,PEARL);
- ink(i,Q(65),Q(11),hungry?'o':'u',1,PINK);
+ ink(i,Q(65),Q(11),'u',1,PINK);
  ink(i,Q(83),Q(1),')',3,POOL);
  ink(i,Q(72),Q(21),'/',1,POOL);
- // Three little sprays of letters arc up from the blowhole.
- for(int j=0;j<16;j++){
-    int a=hunter.spout-j*3;
-    if(a<0 || a>45)continue;
-    int x=Q(31)+a*((j&1?1:-1)*(100+(j%5)*28)-105);
-    int y=-Q(36)-a*(837+35*(j%3))+a*a*17;
-    ink(i,x,y,j%3?'.':'o',0,fade(j%2?ICE:POOL,min(256,(45-a)*25)));
+ // A long trailing pectoral fin and a ridge just behind the head.
+ ink(i,-Q(14),-Q(35),'^',1,AZURE);
+ for(int j=0;j<3;j++)ink(i,Q(5-j*10),Q(21+j*9)+sn(beat+180)*3,'/',1,j?ICE:WHITE);
+}
+static void calf(int i,int beat){
+ int kick=sn(beat)*7;
+ ink(i,-Q(44),kick,'>',1,SKY);
+ ink(i,-Q(31),kick/3,'<',1,ICE);
+ for(int s=-1;s<=1;s+=2){
+    ink(i,-Q(51),kick+s*Q(10),'~',0,AZURE);
+    ink(i,-Q(20),s*Q(9),s>0?92:'/',1,SKY);
+    for(int j=0;j<4;j++)ink(i,Q(-10+14*j),s*Q(16-(j==3?2:0)),s>0?'=':'_',1,s>0?ICE:POOL);
+ }
+ ink(i,Q(46),0,')',2,POOL);ink(i,Q(30),-Q(3),'o',1,WHITE);
+ ink(i,Q(35),Q(7),'u',0,PINK);ink(i,-Q(6),-Q(19),'^',0,SKY);
+ ink(i,-Q(6),-Q(4),'~',1,BLUE);
+ ink(i,Q(6),Q(8),'/',1,ICE);ink(i,-Q(4),Q(19)+kick/3,'/',1,WHITE);
+}
+static void row(int i,const char *s,int pitch,int size,const U *tones){
+ int n=(int)strlen(s),beat=fish[i].beat;
+ for(int j=0;j<n;j++){
+    int kick=sn(beat)*(j==0?3:j==1?1:0);
+    if(i==GUARD && swim[i].action && !j)kick=sn(swim[i].action*188)*9;
+    ink(i,Q((2*j-n+1)*pitch)/2,kick,s[j],size,tones[j]);
  }
 }
 static void drawFish(int i){
@@ -60,9 +85,10 @@ static void drawFish(int i){
  if(p.x < -Q(3+halfw[k]) || p.x>Q(span+2+halfw[k]) || ab(p.y-Q(108))>Q(117+halfh[k]))return;
  const U *c=palette[p.palette];
  int hungry=eating==i && foodLeft>=-2 && foodLeft<=6;
- if(k==6){whale(i,beat,hungry);return;}
+ if(k==HUMPBACK){whale(i,beat);return;}
+ if(k==YOUNG_WHALE){calf(i,beat);return;}
  if(k<=1){
-   int wide=i==BIG && hunter.target>=0 && hunter.locked;
+   int wide=i==BIG && (hunter.cleaning || (hunter.target>=0 && hunter.locked));
    int bite=i==BIG && hunter.hit>6;
    static const int mid[2][7]={{-56,-35,-18,-3,12,34,59},{-51,-33,-16,0,16,33,51}};
    const char *line=k?"><[=]o>":"><(((@>";
@@ -70,10 +96,10 @@ static void drawFish(int i){
    int tail=sn(beat)*4;
    for(int j=0;j<7;j++){
       int wobble=!j?tail:j==1?tail/3:j<5?sn(beat+j*73)/2:0;
-      U tint=c[col[k][j]];
+      U tint=k==JACK?(U[]){BLUE,SKY,POOL,ICE,SKY,WHITE,ICE}[j]:c[col[k][j]];
       if(j>=2&&j<5)tint=mix(tint,c[4],max(0,sn((t&1023)*8-j*96)-182)*2);
       if(wide && j==6){
-         int gap=Q(7)+impulse(hunter.locked,0,6)*6;
+         int gap=hunter.cleaning?Q(15):Q(7)+impulse(hunter.locked,0,6)*6;
          ink(i,Q(nose[k]),-gap,47,2,LEMON);
          ink(i,Q(nose[k]), gap,92,2,HONEY);
          continue;
@@ -85,33 +111,60 @@ static void drawFish(int i){
    }
    for(int s=-1;s<=1;s+=2){
       int fy=Q(k?18:24)+sn(beat+133*s)/2;
-      ink(i,-Q(4),s*fy,s<0?'^':'v',k?1:2,c[s<0?3:2]);
+      if(k==GROUPER)for(int j=-2;j<=2;j++)
+         ink(i,Q(3+j*17),s*Q(13)+sn(beat+j*90),'.',1,POOL);
+      ink(i,-Q(4),s*fy,s<0?'^':'v',k?1:2,k?BLUE:c[s<0?3:2]);
       for(int j=-1;j<=1;j+=2){
          int dx=Q(-4+j*(k?21:23));
          ink(i,dx,s*(fy-Q(2))+sn(beat+j*192)/2,'~',k?0:1,c[1]);
       }
-      ink(i,Q(k?-59:-68)+sn(beat+256),s*Q(k?14:17)+tail,s<0?92:'/',k?0:1,c[k?1:0]);
+      ink(i,Q(k?-59:-68)+sn(beat+256),s*Q(k?14:17)+tail,s<0?92:'/',1,k?AZURE:c[0]);
    }
- }else if(k==5){
-   for(int j=0;j<6;j++){
-     int x=(2*j-5)*15;
-     int y=j==0?sn(beat)*3:j==1?sn(beat):0;
-     int code="><{{o>"[j];
-     if(!(p.pass%2))code="><((o>"[j];
-     ink(i,x*128,y,hungry&&j==5?'o':code,2,c[(int[]){0,1,2,3,4,1}[j]]);
+ }else if(k==BUTTERFLY){
+   row(i,"><>>o>",14,1,(U[]){GOLD,LEMON,ICE,WHITE,PEARL,LEMON});
+   for(int s=-1;s<=1;s+=2){
+      ink(i,-Q(4),s*Q(14),s<0?'/':92,1,PEARL);
+      ink(i,Q(10),s*Q(14),s<0?92:'/',1,ICE);
+      ink(i,Q(21),s*Q(10),'|',0,SKY);
    }
-   ink(i,-Q(2),-Q(15)+sn(beat)/2,'^',0,c[2]);
-   ink(i,-Q(2), Q(15)+sn(beat)/2,'v',0,c[1]);
+   ink(i,-Q(19),-Q(14),'O',1,GOLD);
+   ink(i,-Q(30),-Q(22)+sn(beat)*2,'~',1,LEMON);
+   ink(i,-Q(18),Q(14),'v',1,GOLD);
+ }else if(k==WRASSE){
+   row(i,"><==o>",10,0,(U[]){BLUE,POOL,SKY,SKY,WHITE,ICE});
+   for(int j=-1;j<=1;j++){
+      ink(i,Q(j*11),-Q(8)+sn(beat-j*89),'_',0,POOL);
+      ink(i,Q(j*11), Q(6)+sn(beat-j*89),'-',0,ICE);
+   }
+ }else if(k==DARTFISH){
+   row(i,")((o>",11,0,(U[]){ROSE,FLAME,PEARL,WHITE,LEMON});
+   ink(i,-Q(11),Q(8),'~',0,ROSE);
+   ink(i,Q(3),-Q(9),'|',0,PEARL);
+   ink(i,Q(1)+sn(beat)*2,-Q(17),'/',0,LEMON);
+   if(swim[i].action)ink(i,swim[i].interest+(Q(bay.hole)-p.x)*p.dir,sn(beat)*2,'+',0,ICE);
+ }else if(k==SHRIMPGOBY){
+   row(i,"><||o>",9,0,(U[]){FLAME,PEARL,HONEY,ICE,PEARL,GOLD});
+   ink(i,-Q(3),-Q(8),'~',1,0xff6954);
+   ink(i,Q(9),Q(7),'v',0,GOLD);
+ }else if(k==FLYING){
+   row(i,"><==o>",10,0,(U[]){AZURE,SKY,ICE,POOL,WHITE,ICE});
+   ink(i,-Q(29),Q(8)+sn(beat)*2,'/',0,SKY);
+   ink(i,-Q(4),Q(7),'~',0,BLUE);
+   ink(i,-Q(12),-Q(7),'~',0,POOL);
+ }else if(k==CHROMIS){
+   row(i,hungry?"><oo":"><o>",9,0,(U[]){SKY,MINT,WHITE,POOL});
+   ink(i,-Q(3),-Q(8),'^',0,0x49ffac);
+   ink(i,-Q(3),Q(8),'v',0,0x13cfcd);
  }else{
-   const char *line=k==2?(p.pass%2?"><))o>":"><((o>"):"><o>";
-   int n=k==2?6:4;
-   int pitch=k==2?11:k==3?10:12;
-
-   for(int j=0;j<n;j++){
-     int x=(j==n-1 && k!=3)?nose[k]:(j*2-n+1)*pitch/2;
-     int flick=(j==0?sn(beat)*2:j==1?sn(beat)/2:0);
-     int tone=j==n-2?4:(j==0?1:j==1?2:j==n-1?2:3);
-     ink(i,Q(x),flick,hungry&&j==n-1?'o':line[j],k==3?0:1,inSchool(i)?schoolTone(i,tone):c[tone]);
+   int pitch=k==FUSILIER?10:12;
+   for(int j=0;j<4;j++){
+     int x=(j*2-3)*pitch/2;
+     int flick=j==0?sn(beat)*2:j==1?sn(beat)/2:0;
+     int tone=j==2?4:j==0?1:2;
+     U tint=inSchool(i)?schoolTone(i,tone):c[tone];
+     if(j==0)tint=GOLD;
+     if(j==1)tint=mix(tint,ICE,83);
+     ink(i,Q(x),flick,hungry&&j==3?'o':"><o>"[j],k==FUSILIER?0:1,tint);
    }
  }
 }
