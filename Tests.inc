@@ -55,7 +55,28 @@ int main(void){@autoreleasepool{
     assert(NSWidth(app.panel.frame)==290);
     NSMenu *m=[app controls];
     assert([m itemWithTitle:@"此刻的海窗"].submenu.numberOfItems>0);
-    assert([m itemWithTitle:@"装睡伏击"].action==@selector(nap:));
+    assert(crabLook()==RED_CLAW);
+    NSMenu *styles=[m itemWithTitle:@"螃蟹品种"].submenu;
+    assert(styles && styles.numberOfItems==CRAB_LOOKS+1);
+    [app pause:nil];
+    NSMutableSet *previews=[NSMutableSet set];
+    NSMutableSet *renders=[NSMutableSet set];
+    uint32_t saved=growth();
+    for(int i=0;i<CRAB_LOOKS;i++){
+        NSMenuItem *choice=[styles itemWithTag:i];
+        assert(choice.target==app && choice.action==@selector(changeCrab:) && choice.image);
+        [previews addObject:choice.image.TIFFRepresentation];
+        [styles performActionForItemAtIndex:[styles indexOfItem:choice]];
+        assert(crabLook()==i && app.paused && growth()==saved);
+        assert([[[[app controls] itemWithTitle:@"螃蟹品种"] submenu] itemWithTag:i].state==NSControlStateValueOn);
+        NSBitmapImageRep *frame=raster(app.scene,480);
+        [renders addObject:[NSData dataWithBytes:frame.bitmapData length:frame.bytesPerRow*frame.pixelsHigh]];
+    }
+    assert(previews.count==CRAB_LOOKS && renders.count==CRAB_LOOKS);
+    [app changeCrab:[styles itemWithTag:RED_CLAW]];
+    [app pause:nil];
+    assert([m itemWithTitle:@"漂来一片落叶"].action==@selector(nap:));
+    assert([m itemWithTitle:@"生物对照图鉴"].action==@selector(fieldGuide:));
     assert([m itemWithTitle:@"唤海马"].action==@selector(summon:));
     [app resize:[[m itemWithTitle:@"浮窗高度"].submenu itemWithTag:240]];
     assert(NSWidth(app.panel.frame)==240);
@@ -134,7 +155,7 @@ int main(void){@autoreleasepool{
     }
     assert(CGImageDestinationFinalize(dst));CFRelease(dst);
     [app.scene setFrame:before];
-    beginOcean(361,ORIGINAL_GROWTH);assert(request_ambush());advanceOcean(6);
+    beginOcean(361,ORIGINAL_GROWTH);chooseCrab(CLASSIC);assert(request_ambush());advanceOcean(6);
     assert(display_mood()==1);assert(call_horse());
     assert(feed(0));assert(!feed(0));
     for(int i=0;i<9000;i++) advanceOcean(1);
@@ -145,7 +166,10 @@ int main(void){@autoreleasepool{
     }
     [app saveCrab];assert([app.prefs integerForKey:@"growth"]==growth());
     assert((growth()&0xffffff)>(ORIGINAL_GROWTH&0xffffff));
+    [app changeCrab:[styles itemWithTag:BOXER]];
+    chooseCrab(RED_CLAW);
     OceanApp *again=[OceanApp new];again.prefs=app.prefs;[again setUp:57625];
+    assert(crabLook()==BOXER);
     assert((growth()&0xffffff)>(ORIGINAL_GROWTH&0xffffff) && NSEqualRects(app.panel.frame,again.panel.frame));
     fprintf(stdout,"PASS drag, resize, menu, overlay levels, hit testing, transparent and black backgrounds, %d animated frames, growth %u -> %u, restart %s\n",n,ORIGINAL_GROWTH&0xffffff,growth()&0xffffff,NSStringFromRect(again.panel.frame).UTF8String);
     [again widen:[ratio itemWithTag:1]];

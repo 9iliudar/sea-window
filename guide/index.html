@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'self' file:; style-src 'unsafe-inline'">
+<title>海窗 · 生物对照图鉴</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;background:#0a1119;color:#edf7fa;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+body{margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;border:none;padding:0}a{color:#82e6ce;text-decoration:none}a:hover{text-decoration:underline}
+.shell{display:grid;grid-template-columns:230px 1fr;max-width:1410px;margin:auto}
+aside{background:#101b26;border-right:1px solid #22313d;height:100vh;display:flex;flex-direction:column;position:sticky;top:0}
+aside header{padding:21px 16px 12px}header em{font:bold 17px monospace;color:#71eace;margin-right:8px}strong{font-size:17px}
+input{margin-top:16px;padding:6px 11px;background:#0a131c;width:100%;border:1px solid #30404d;border-radius:8px;font-size:14px}
+:focus-visible{outline:2px solid #61d7db;outline-offset:-2px}nav{padding:0 10px 22px;overflow-y:auto;scrollbar-width:thin}
+nav div{color:#80a2b8;font-size:12px;font-weight:600;letter-spacing:1px;padding:14px 10px 5px}nav button{display:flex;align-items:center;gap:7px;padding:4px 9px;border-radius:7px;width:100%;font-size:14px}
+nav button:hover,.step:hover{background:#1b2a39}nav button[aria-current=true]{background:#1b4145;color:#83f4d7;font-weight:600}
+nav img{width:45px;height:31px;object-fit:contain}
+main{min-width:0;padding:25px clamp(22px,3.4vw,54px) 22px}section{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#group,figcaption{font-weight:600;color:#8ae5d2;font-size:13px;letter-spacing:1px}.step{padding:3px 10px;border:1px solid #34434e;border-radius:7px;margin-left:6px}
+h1{margin:12px 0 0;font-size:30px;letter-spacing:1px;line-height:1.3}
+#latin{font:italic 18px/1.4 Georgia,serif;color:#abc0d2}#zone{color:#ffc478;font-size:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+figure{margin:18px 0 0;min-width:0}figcaption{display:flex;justify-content:space-between;margin-bottom:7px}figcaption span{color:#91a6b8;font-size:12px;font-weight:400}
+figure img{display:block;object-fit:contain;width:100%;height:clamp(165px,23vw,305px);background:#020508;border-radius:12px}
+#original{display:block}#mark{padding:8%}#alias{color:#acc4d4;font-size:14px;letter-spacing:0;margin-left:13px;font-weight:400}
+h2{font-size:15px;margin:18px 0 4px;color:#e3f1f4}p{margin:0;color:#bdd0dd;line-height:1.8;font-size:14px}
+.meta{font-size:12px;overflow-wrap:anywhere;color:#a3b5c5;padding:15px 0 9px;border-top:1px solid #273540;margin-top:22px}
+footer{color:#8098ab;font-size:12px}#related{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+#related button{border-radius:15px;background:#182e3b;padding:4px 13px;font-size:13px;color:#b7ede4}
+#related button:hover{background:#23515a}
+@media(max-width:760px){.shell{display:block}aside{position:static;height:auto}aside header{display:flex;align-items:center;justify-content:space-between;padding:13px 16px}input{width:42%;margin:0}nav{display:flex;gap:4px;overflow:auto;padding-bottom:8px}nav button,nav div{white-space:nowrap;width:auto;flex-shrink:0}nav div{display:none}main{padding:16px}#alias{display:block;margin:4px 0}.grid{gap:12px}figure img{height:32vw}figcaption span{display:none}#zone{max-width:35%}h1{font-size:25px}.step{font-size:12px}}
+</style>
+<div class="shell">
+<aside><header><strong><em>&gt;&lt;o&gt;</em>海窗图鉴</strong><input type="search" aria-label="搜索生物" placeholder="名称、学名或栖息地"></header><nav aria-label="物种目录"></nav></aside>
+<main>
+<section><span id="group"></span><div><button class="step" id="prev">← 上一种</button><button class="step" id="next">下一种 →</button></div></section>
+<section><h1><span id="name"></span><span id="alias"></span></h1><span id="zone"></span></section><div id="latin"></div>
+<div class="grid">
+<figure><figcaption>海窗形象<span>字符原画</span></figcaption><img id="mark"><h2>在海窗里找</h2><p id="hint"></p></figure>
+<figure><figcaption id="label">现实原型<span>点图看出处 ↗</span></figcaption><a id="original" rel="noreferrer"><img id="photo"></a><h2>自然观察</h2><p id="life"></p></figure>
+</div>
+<div id="related"></div>
+<div class="meta"><a id="ref">查阅资料 ↗</a>　·　<a id="credit">参考图</a>　<span id="artist"></span>　<a id="lic"></a></div>
+<footer>海窗将潮滩、红树林、浅礁和远洋放在同一扇窗里。颜色、大小和时间经过艺术化处理，互动并非野外共生记录。<br>参考图来自 Wikimedia Commons，保留原署名及许可。对照内容可离线查看，外部资料需联网。</footer>
+</main></div>
+<script src="catalog.js"></script><script src="guide.js"></script>
+</html>

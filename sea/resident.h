@@ -1,6 +1,8 @@
 // The same crab lives here for the whole session. No spawning logic can
 // reset it. Springing a claw costs time even if the target slips away.
 static void state(int mode){
+ if(mode!=DIG)life.scrap=0;
+ if(life.routine){life.routine=FREE;life.wait=36+life.age%42;}
  crab.mode=mode;crab.age=0;
  if(mode!=AIM && mode!=SNAP)crab.target=-1;
 }
@@ -18,9 +20,14 @@ static int washTime(int side){
  return u>=0 && u<=30?u:-1;
 }
 static int recoil(void){return pulse(crab.age,TAP+1,TAP+7,TAP+10,TAP+19);}
+static Pt fieldGesture(int side,Pt p);
 static Pt gesture(int side,Pt p){
  int a=crab.age,k=0,x=p.x,y=p.y;
  if(crab.mode==DIG){
+    if(lookID==GHOST && life.scrap==2 && a<21 && side==crab.arm){
+       int bite=impulse(a,10,20);
+       return (Pt){lerp(life.morsel.x,crab.x+side*Q(8),bite),lerp(life.morsel.y,crab.y,bite)};
+    }
     int u=scoopTime(side);
     if(u<0)return p;
     k=pulse(u,0,8,13,21);
@@ -68,7 +75,7 @@ static Pt idleClaw(int side){
     x+=mul(k,sn(crab.age*89)*7);y+=k*18;
  }
  if(crab.mode==PLAY)y+=side>0?pulse(crab.age,18,29,33,44)*8:pulse(crab.age,54,65,69,80)*8;
- return gesture(side,(Pt){crab.x+x*side,crab.y-y});
+ return fieldGesture(side,gesture(side,(Pt){crab.x+x*side,crab.y-y}));
 }
 static Pt clawAt(int side){
  if(side==crab.arm && (crab.mode==SNAP||crab.mode==CARRY||crab.mode==MISSED))return crab.tip;
@@ -101,6 +108,7 @@ static int prey(int i){
         visibility(i,fish[i].x,fish[i].y,5)>110;
 }
 static int getTarget(void){
+ if(!huntsFish())return -1;
  int best=148,who=-1;
  for(int i=LOW;i<N;i++)if(prey(i)){
    Fish p=fish[i];
@@ -114,7 +122,7 @@ static int getTarget(void){
 }
 static void walk(int goalX,int speed){
  int wanted=cap((goalX-crab.x)/5,-speed,speed);
- crab.dx=follow(crab.dx,wanted,73);
+ crab.dx=follow(crab.dx,wanted,lookID==GHOST?166:73);
  crab.stride=(crab.stride+min(125,ab(crab.dx)/3))&1023;
  crab.x=cap(crab.x+crab.dx,Q(47),Q(span-48));
  crab.y=Q(193)+crab.scared*6+(ab(crab.dx)>44?sn(crab.stride*2):sn((t&1023)*10)/2);
@@ -135,7 +143,7 @@ static void scare(void){
  int side=fish[BIG].x>crab.x?-1:1;
  if(ab(fish[BIG].x-crab.x)<Q(30))side=-fish[BIG].dir;
  if((side<0 && crab.x<Q(65)) || (side>0 && crab.x>Q(span-66)))side=-fish[BIG].dir;
- crab.refuge=cap(crab.x+side*Q(120),Q(48),Q(span-49));
+ crab.refuge=burrower()?life.burrow:cap(crab.x+side*Q(lookID==BOXER?47:120),Q(48),Q(span-49));
  crab.rest=16+pick(24);
  crab.watch=side;
  state(HIDE);
@@ -192,7 +200,7 @@ static void idleActivity(void){
     explore(GROOM,crab.arm);
     return;
  }
- if(!crab.shellWait){
+ if(huntsFish() && !crab.shellWait){
     U seed=0;
     int x=nearestShell(&seed),delta=x-crab.x/256;
     if(x && ab(delta)>=69 && ab(delta)<=76 && shellOpen(x,seed)>200){
@@ -200,7 +208,7 @@ static void idleActivity(void){
        explore(PROBE,delta>0?1:-1);return;
     }
  }
- if(crab.idleWait)return;
+ if(crab.idleWait || !huntsFish())return;
  if(crab.think<=1 || ab(crab.home-crab.x)<Q(4) || !pick(91)){
     if(crab.lastIdle!=DIG && crab.mealAge>59 && pick(100)<68){
        crab.scoops=2+pick(3);explore(DIG,signPick());
@@ -230,6 +238,11 @@ static void atHome(void){
  if(crab.mode==DIG)crab.y+=pulse(a%21,0,7,10,17)*3;
  if(crab.mode==GROOM)crab.y-=pulse(a,0,10,46,57)*2;
  if(crab.mode==PROBE)crab.y-=recoil()*6;
+ if(lookID==GHOST && crab.mode==DIG && life.scrap){
+    Pt at=clawAt(side);
+    if(life.scrap==1 && ab(at.x-life.morsel.x)<Q(9) && ab(at.y-life.morsel.y)<Q(7))life.scrap=2;
+    if(life.scrap==2 && a>=21){life.scrap=0;supper();}
+ }
  if(a>=end)state(ROAM);
 }
 static void watchStar(void){
@@ -239,15 +252,16 @@ static void watchStar(void){
  }
  // A predator may have forced the crab past the falling star.
  if((goal.x-crab.x)*crab.arm<0)crab.arm=-crab.arm;
+ if(lookID==FIDDLER)crab.arm=-1;
  int target=goal.x-crab.arm*Q(33);
- walk(target,399);
+ walk(target,lookID==FIDDLER?622:399);
  crab.eyes=follow(crab.eyes,crab.arm*Q(2),71);
  crab.y-=impulse(goal.y/256,80,144)*4;
 }
 // The crab can wait motionless instead of giving chase. A passing fry
 // decides whether to investigate. A catch still depends on tip contact.
 int request_ambush(void){
- if(threatAt(crab.x) || foodLeft>0 || crab.joy ||
+ if(!huntsFish() || threatAt(crab.x) || foodLeft>0 || crab.joy ||
     (crab.mode!=ROAM && crab.mode!=AIM && crab.mode!=PLAY && !busyAtHome()))return 0;
  state(NAP);crab.eyes=0;crab.dx=0;crab.peek=0;
  crab.patience=77+pick(73);
@@ -288,7 +302,11 @@ static int canWave(void){
  int gap=ab(pony.x-crab.x)/256;
  return horseVisible() && !pony.retreat && pony.y>Q(75) && gap>30 && gap<98;
 }
+#include "crab_habits.h"
 int display_mood(void){
+ if(life.routine)return 17+life.routine;
+ if(crab.mode==HIDE && lookID==BOXER)return 25;
+ if(crab.mode==HIDE && burrower() && !crab.peek)return 26;
  if(crab.mode==HIDE)return crab.peek?17:6;
  if(crab.mode==NAP)return crab.peek?2:1;
  if(crab.mode==CARRY)return 4;
@@ -325,7 +343,10 @@ static void inhabit(void){
    // then emerge only when its tail has passed.
    int shelter=crab.age>12 && (ab(crab.refuge-crab.x)<Q(14) ||
        crab.x<=Q(48) || crab.x>=Q(span-49) || crab.age>34);
-   walk(crab.refuge,shelter?0:619);
+   if(burrower())shelter=ab(crab.refuge-crab.x)<Q(6);
+   int escape=lookID==GHOST?1480:lookID==BOXER?225:lookID==FIDDLER?890:619;
+   walk(crab.refuge,shelter?0:escape);
+   if(burrower() && !shelter)crab.rest=max(crab.rest,8);
    crab.scared=follow(crab.scared,warn?256:0,23);
    crab.duck=follow(crab.duck,shelter && (warn || crab.rest>7)?256:0,31);
    crab.y+=crab.duck*5;
@@ -342,7 +363,8 @@ static void inhabit(void){
     if(foodLeft<=-12)state(ROAM);
     return;
  }
- if(crab.mode==DIG && crab.age>20 && !crab.rest && crab.age%21==0){
+ if(crab.mode==ROAM && speciesTick())return;
+ if(huntsFish() && crab.mode==DIG && crab.age>20 && !crab.rest && crab.age%21==0){
     // A curious fry can turn a foraging pause into an ambush.
     int i=getTarget();
     if(i>=0 && ab(fish[i].x-crab.x)<Q(67)){
@@ -404,7 +426,7 @@ static void inhabit(void){
     int predicted=f.x+vx*7;
     if((predicted-crab.x)*crab.arm<-Q(7))crab.arm=-crab.arm;
     crab.eyes=crab.arm*Q(2);
-    walk(predicted-crab.arm*Q(35),345+crab.skill*5);
+    walk(predicted-crab.arm*Q(35),(lookID==SWIMMER?530:345)+crab.skill*5);
     if(crab.age>=3 && canReach(crab.arm,f.x,f.y,0) &&
        canReach(crab.arm,predicted,f.y+swim[i].dy*5,1)){
        spring(i,crab.arm,0);
@@ -412,7 +434,7 @@ static void inhabit(void){
     return;
  }
  if(crab.mode==PLAY && crab.age>=84)state(ROAM);
- if(crab.mode==ROAM && !crab.joy && !crab.waveWait && canWave()){
+ if(crab.mode==ROAM && lookID!=FIDDLER && !crab.joy && !crab.waveWait && canWave()){
     crab.arm=pony.x>crab.x?1:-1;crab.eyes=crab.arm*Q(2);
     crab.waveWait=200+pick(220);state(WAVE);return;
  }
@@ -420,8 +442,12 @@ static void inhabit(void){
  if(busyAtHome())return;
  if(crab.mode==ROAM && --crab.think<=0){
     crab.think=52+pick(127);crab.home=Q(72+pick(span-142));
-    if(!crab.napWait && !crab.rest && crab.mealAge>55 && pick(4)==0 && request_ambush())return;
-    if(!crab.shellWait){
+    if(huntsFish() && !crab.napWait && !crab.rest && crab.mealAge>55 && pick(4)==0 && request_ambush())return;
+    if(burrower()){
+       int range=lookID==GHOST?115:69;
+       crab.home=cap(life.burrow+Q(pick(range*2+1)-range),Q(47),Q(span-48));
+    }
+    if(huntsFish() && !crab.shellWait){
        U seed;int shell=nearestShell(&seed);
        if(shell && ab(crab.x-Q(shell))<Q(280) && pick(3)){
           int side=crab.x<Q(shell)?1:-1;
@@ -431,5 +457,5 @@ static void inhabit(void){
     }
  }
  crab.eyes=follow(crab.eyes,cap(crab.dx,-256,256),45);
- walk(crab.mode==PLAY?crab.x:crab.home,187);
+ walk(crab.mode==PLAY?crab.x:crab.home,lookID==BOXER?113:lookID==GHOST?320:187);
 }

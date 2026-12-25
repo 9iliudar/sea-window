@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <WebKit/WebKit.h>
 #import "Engine.h"
 #import "growth.h"
 
@@ -53,9 +54,29 @@ static NSImage *barMark(void){
     im.template=YES;
     return im;
 }
+// Draw previews once, on the main thread. No animation timer or second ocean.
+static NSImage *crabThumbnail(int look){
+    static NSImage *portraits[CRAB_LOOKS];
+    if(!portraits[look]){
+        NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+            pixelsWide:120 pixelsHigh:64 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+            colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        NSGraphicsContext *context=[NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+        CGContextRef c=context.CGContext;
+        CGRect box=CGRectMake(0,0,120,64);
+        CGPathRef edge=CGPathCreateWithRoundedRect(box,12,12,NULL);
+        CGContextAddPath(c,edge);CGPathRelease(edge);
+        CGContextSetRGBFillColor(c,.024,.046,.09,1);CGContextFillPath(c);
+        drawCrabPortrait(c,CGRectInset(box,2,2),look);
+        portraits[look]=[[NSImage alloc] initWithCGImage:rep.CGImage size:NSMakeSize(60,32)];
+    }
+    return portraits[look];
+}
 @class WindowView;
-@interface OceanApp : NSObject <NSApplicationDelegate,NSMenuDelegate>
+@interface OceanApp : NSObject <NSApplicationDelegate,NSMenuDelegate,WKNavigationDelegate>
 @property(nonatomic,strong) NSPanel *panel;
+@property(nonatomic,strong) NSWindow *guideWindow;
+@property(nonatomic,strong) WKWebView *atlas;
 @property(nonatomic,strong) WindowView *scene;
 @property(nonatomic,strong) NSStatusItem *item;
 @property(nonatomic,strong) NSUserDefaults *prefs;
@@ -234,6 +255,7 @@ static NSImage *barMark(void){
     uint32_t g=(uint32_t)[self.prefs integerForKey:@"growth"];
     if((g>>24)>10)g=ORIGINAL_GROWTH;
     beginOcean(seed,g);[self saveCrab];
+    chooseCrab((int)[self.prefs integerForKey:@"crabLook"]);
     NSRect area=NSScreen.mainScreen.visibleFrame;
     NSRect f=NSMakeRect(NSMaxX(area)-740,NSMinY(area)+20,720,240);
     NSString *placement=[self.prefs stringForKey:@"placement"];
@@ -275,6 +297,7 @@ static NSImage *barMark(void){
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceScreensDidSleepNotification object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(wake:) name:NSWorkspaceScreensDidWakeNotification object:nil];
     [self show];
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--guide"])[self fieldGuide:nil];
 }
 -(void)applicationDidChangeScreenParameters:(NSNotification*)note{if(self.panel)[self correctFrame];}
 -(BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible{
@@ -311,7 +334,50 @@ static NSImage *barMark(void){
     if(!self.panel.visible)[self show];
 }
 -(void)give:(id)sender{[self resume];feed(0);}
--(void)nap:(id)sender{[self resume];request_ambush();}
+-(void)fieldGuide:(NSMenuItem*)sender{
+    NSURL *file=[NSBundle.mainBundle URLForResource:@"index" withExtension:@"html" subdirectory:@"guide"];
+#ifdef TESTING
+    if(!file)file=[NSURL fileURLWithPath:[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"guide/index.html"]];
+#endif
+    if(!file){NSBeep();return;}
+    if(!self.guideWindow){
+        NSRect area=NSScreen.mainScreen.visibleFrame;
+        NSRect box=NSMakeRect(0,0,MIN(1000,area.size.width-60),MIN(710,area.size.height-70));
+        NSWindowStyleMask flags=NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable;
+        NSWindow *panel=[[NSWindow alloc] initWithContentRect:box styleMask:flags backing:NSBackingStoreBuffered defer:NO];
+        panel.title=@"海窗 · 生物对照图鉴";
+        panel.releasedWhenClosed=NO;
+        panel.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        panel.contentMinSize=NSMakeSize(620,450);
+        [panel center];[panel setFrameAutosaveName:@"SeaWindowGuide"];
+        WKWebViewConfiguration *config=[WKWebViewConfiguration new];
+        config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
+        self.atlas=[[WKWebView alloc] initWithFrame:box configuration:config];
+        self.atlas.navigationDelegate=self;
+        panel.contentView=self.atlas;
+        self.guideWindow=panel;
+    }
+    NSInteger key=sender.tag>=6?sender.tag:crabLook();
+    NSURLComponents *parts=[NSURLComponents componentsWithURL:file resolvingAgainstBaseURL:NO];
+    parts.fragment=@(key).stringValue;
+    [self.atlas loadFileURL:parts.URL allowingReadAccessToURL:file.URLByDeletingLastPathComponent];
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.guideWindow makeKeyAndOrderFront:nil];
+}
+-(void)webView:(WKWebView*)view decidePolicyForNavigationAction:(WKNavigationAction*)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision{
+    NSURL *url=action.request.URL;
+    if(url.isFileURL){decision(WKNavigationActionPolicyAllow);return;}
+    if(action.navigationType==WKNavigationTypeLinkActivated && [url.scheme isEqualToString:@"https"])
+        [NSWorkspace.sharedWorkspace openURL:url];
+    decision(WKNavigationActionPolicyCancel);
+}
+-(void)nap:(id)sender{[self resume];promptHabit();}
+-(void)changeCrab:(NSMenuItem*)sender{
+    if(sender.tag<0 || sender.tag>=CRAB_LOOKS)return;
+    chooseCrab((int)sender.tag);
+    [self.prefs setInteger:crabLook() forKey:@"crabLook"];
+    self.scene.needsDisplay=YES;
+}
 -(void)summon:(id)sender{[self resume];call_horse();}
 -(void)pause:(id)sender{self.paused=!self.paused;[self schedule];}
 -(void)pin:(id)sender{self.pinned=!self.pinned;[self applyOptions];}
@@ -337,11 +403,13 @@ static NSImage *barMark(void){
     };
     uint32_t g=growth();
     NSArray *moods=@[@"漫步中",@"装睡中",@"偷看小鱼",@"出钳了",@"抓到了",@"扑空了",@"躲避中",@"挥钳中",@"海马点头",
-                       @"翻沙觅食",@"清理眼柄",@"试探珍珠贝",@"被贝壳吓了一跳",@"伸钳接星星",@"谁抢了我的星星",@"盯着猎物",@"玩泡泡",@"探头张望"];
+                       @"翻沙觅食",@"清理眼柄",@"试探珍珠贝",@"被贝壳吓了一跳",@"伸钳接星星",@"谁抢了我的星星",@"盯着猎物",@"玩泡泡",@"探头张望",
+                       @"拾取红树落叶",@"小螯筛沙",@"挥动大螯",@"划水侧游",@"疾跑与停望",@"摆动海葵觅食",@"循迹找贝",@"举起海葵防御",@"退回沙洞"];
     NSString *state=self.paused||!self.panel.visible?@"休息中":moods[display_mood()];
     add([NSString stringWithFormat:@"海窗  ·  %@",state],NULL,nil);
     add([NSString stringWithFormat:@"小螃蟹吃了 %u 顿   ·   捕猎经验 %u/10",g&0xffffff,g>>24],NULL,nil);
     [m addItem:NSMenuItem.separatorItem];
+    add(@"生物对照图鉴",@selector(fieldGuide:),@"book");
     NSMenuItem *guide=add(@"此刻的海窗",NULL,@"fish");
     NSMenu *visitors=[[NSMenu alloc] initWithTitle:guide.title];
     Sighting species[MAX_SIGHTINGS];
@@ -350,12 +418,29 @@ static NSImage *barMark(void){
         Sighting s=species[i];
         NSString *suffix=s.count>1?[NSString stringWithFormat:@" × %d",s.count]:@"";
         NSString *line=[NSString stringWithFormat:@"%@%@   ·   %@",[NSString stringWithUTF8String:s.name],suffix,[NSString stringWithUTF8String:s.behavior]];
-        [visitors addItemWithTitle:line action:NULL keyEquivalent:@""];
+        NSMenuItem *entry=[visitors addItemWithTitle:line action:@selector(fieldGuide:) keyEquivalent:@""];
+        entry.target=self;entry.tag=s.guideID;
     }
     if(!count)[visitors addItemWithTitle:@"等待下一位访客" action:NULL keyEquivalent:@""];
     guide.submenu=visitors;guide.enabled=YES;
+    NSMenuItem *crabs=add(@"螃蟹品种",NULL,@"pawprint");
+    NSMenu *looks=[[NSMenu alloc] initWithTitle:crabs.title];
+    crabs.enabled=YES;crabs.submenu=looks;
+    NSString *const crabNames[CRAB_LOOKS]={
+        [RED_CLAW]=@"红螯蟹",[FIDDLER]=@"招潮蟹",[SWIMMER]=@"蓝泳蟹",
+        [GHOST]=@"幽灵蟹",[BOXER]=@"拳击蟹",[CLASSIC]=@"经典小螃蟹"
+    };
+    for(int k=0;k<CRAB_LOOKS;k++){
+        if(k==CLASSIC)[looks addItem:NSMenuItem.separatorItem];
+        NSArray *traits=@[@"拾落叶",@"小螯筛沙",@"划水追猎",@"沙滩疾跑",@"海葵防御",@"欧洲绿蟹 · 探贝"];
+        NSString *label=[NSString stringWithFormat:@"%@   ·   %@",crabNames[k],traits[k]];
+        NSMenuItem *choice=[looks addItemWithTitle:label action:@selector(changeCrab:) keyEquivalent:@""];
+        choice.target=self;choice.tag=k;choice.image=crabThumbnail(k);
+        choice.state=crabLook()==k?NSControlStateValueOn:NSControlStateValueOff;
+    }
     add(@"投喂一颗星",@selector(give:),@"star");
-    add(@"装睡伏击",@selector(nap:),@"moon.zzz");
+    NSArray *actions=@[@"漂来一片落叶",@"挥动大螯",@"装睡伏击",@"沙地疾跑",@"摆动海葵",@"装睡伏击"];
+    add(actions[crabLook()],@selector(nap:),@"sparkles");
     add(@"唤海马",@selector(summon:),@"water.waves");
     [m addItem:NSMenuItem.separatorItem];
     NSMenuItem *width=add(@"横向视野",NULL,@"arrow.left.and.right");

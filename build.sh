@@ -15,11 +15,12 @@ for n in 16 32 128 256 512;do
 done
 iconutil -c icns "$icons" -o "$app/Resources/Ocean.icns"
 cp Info.plist "$app/Info.plist"
-compile -fobjc-arc App.m build/Engine.o -framework Cocoa -framework QuartzCore -o "$app/MacOS/SeaWindow"
+ditto --norsrc --noextattr guide "$app/Resources/guide"
+compile -fobjc-arc App.m build/Engine.o -framework Cocoa -framework QuartzCore -framework WebKit -o "$app/MacOS/SeaWindow"
 codesign --force --sign - "build/海窗.app"
 codesign --verify --strict --deep "build/海窗.app"
 if [[ " $* " == *" --test "* ]];then
     compile -DHOST SpeciesTests.c -framework CoreGraphics -o build/species-tests
     compile CrabTests.c -framework CoreGraphics -o build/crab-tests
-    compile -fobjc-arc -DTESTING App.m build/Engine.o -framework Cocoa -framework QuartzCore -framework ImageIO -o build/test
+    compile -fobjc-arc -DTESTING App.m build/Engine.o -framework Cocoa -framework QuartzCore -framework WebKit -framework ImageIO -o build/test
 fi
