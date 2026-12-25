@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,12 +20,13 @@ static const WCHAR key[]=L"Software\\SeaWindow";
 static const GUID displayState={0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum { TRAY=WM_APP+1, REOPEN, ANIMATE=1 };
 enum { GIVE=1, NAP, HORSE, PIN, GLASS, PASS, CORNER, NEXT, PAUSE, TOGGLE, QUIT,
-       WIDTH=100, HEIGHT=200 };
+       GUIDE, WIDTH=100, HEIGHT=200, LOOK=300, ENTRY=400 };
 static const int ratios[]={1,2,3,5,0},heights[]={144,180,240,320,434,560};
 typedef struct { int x,y,w,h; } Box;
 typedef struct { Box box; DWORD top,glass,pass,progress; } Settings;
 static Settings prefs;
 static HWND window;
+static HBITMAP portraits[CRAB_LOOKS];
 static NOTIFYICONDATAW tray;
 static UINT taskbarCreated;
 static BOOL hasTray,hidden,paused,asleep,testing;
@@ -72,6 +74,56 @@ static void loadSettings(void){
 static void saveSettings(void){
     prefs.progress=growth();
     if(!testing)RegSetKeyValueW(HKEY_CURRENT_USER,key,L"State1",REG_BINARY,&prefs,sizeof(prefs));
+}
+
+// Keep the old State1 layout so earlier versions' growth and placement survive.
+static void loadLook(void){
+    DWORD value=0,bytes=sizeof(value);
+    if(!testing && RegGetValueW(HKEY_CURRENT_USER,key,L"CrabLook",RRF_RT_REG_DWORD,NULL,
+                               &value,&bytes)==ERROR_SUCCESS && value<CRAB_LOOKS)
+        chooseCrab((int)value);
+}
+
+static BOOL writeFileAtomically(const WCHAR *dir,const WCHAR *path,const void *data,DWORD size){
+    WCHAR temp[MAX_PATH];
+    if(!GetTempFileNameW(dir,L"sea",0,temp))return FALSE;
+    HANDLE f=CreateFileW(temp,GENERIC_WRITE,0,NULL,TRUNCATE_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(f!=INVALID_HANDLE_VALUE){
+        DWORD written=0;
+        BOOL ok=WriteFile(f,data,size,&written,NULL) && written==size;
+        if(CloseHandle(f) && ok && MoveFileExW(temp,path,MOVEFILE_REPLACE_EXISTING))return TRUE;
+    }
+    DeleteFileW(temp);
+    return FALSE;
+}
+
+// Preserve the exporter's CSP and credits byte for byte. Some HTML handlers
+// drop a #fragment on file paths, so open a local redirect for each entry.
+static BOOL writeGuide(const WCHAR *dir,int id,WCHAR path[MAX_PATH]){
+    HRSRC res=FindResourceW(NULL,MAKEINTRESOURCEW(102),RT_RCDATA);
+    if(!res || wcslen(dir)>MAX_PATH-32 || id<0 || id>999)return FALSE;
+    DWORD size=SizeofResource(NULL,res);
+    HGLOBAL loaded=LoadResource(NULL,res);
+    const void *data=loaded?LockResource(loaded):NULL;
+    if(!data || !size)return FALSE;
+    swprintf(path,MAX_PATH,L"%ls\\SeaWindow-Guide.html",dir);
+    if(!writeFileAtomically(dir,path,data,size))return FALSE;
+    char link[160];
+    int len=snprintf(link,sizeof(link),"<!doctype html><meta http-equiv=\"refresh\" "
+                     "content=\"0;url=SeaWindow-Guide.html#%d\">",id);
+    swprintf(path,MAX_PATH,L"%ls\\entry-%d.html",dir,id);
+    return len>0 && (size_t)len<sizeof(link) && writeFileAtomically(dir,path,link,(DWORD)len);
+}
+static void openGuide(int id){
+    WCHAR dir[MAX_PATH],path[MAX_PATH];
+    if(SUCCEEDED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,0,dir)) &&
+       wcslen(dir)<MAX_PATH-48){
+        wcscat(dir,L"\\SeaWindow");
+        if((CreateDirectoryW(dir,NULL) || GetLastError()==ERROR_ALREADY_EXISTS) &&
+           writeGuide(dir,id,path) &&
+           (INT_PTR)ShellExecuteW(NULL,L"open",path,NULL,NULL,SW_SHOWNORMAL)>32)return;
+    }
+    MessageBoxW(window,L"无法打开离线图鉴，请检查用户目录和默认浏览器设置。",L"海窗",MB_ICONERROR);
 }
 
 static void freeSurface(void){
@@ -175,10 +227,18 @@ static void action(UINT cmd){
     }else if(cmd>=HEIGHT && cmd<HEIGHT+ARRAYSIZE(heights)){
         int h=heights[cmd-HEIGHT];
         resize(MulDiv(b.w,h,b.h),h);
+    }else if(cmd>=LOOK && cmd<LOOK+CRAB_LOOKS){
+        DWORD value=cmd-LOOK;
+        chooseCrab((int)value);
+        if(!testing)RegSetKeyValueW(HKEY_CURRENT_USER,key,L"CrabLook",REG_DWORD,&value,sizeof(value));
+        draw();return;
+    }else if(cmd>=ENTRY && cmd<ENTRY+100){
+        openGuide((int)(cmd-ENTRY));return;
     }else switch(cmd){
+        case GUIDE: openGuide(crabLook());return;
         case GIVE: give(0);return;
         case NAP: case HORSE:
-            if(cmd==NAP)request_ambush();
+            if(cmd==NAP)promptHabit();
             else call_horse();
             paused=FALSE;show(TRUE);return;
         case PAUSE: paused=!paused;schedule();return;
@@ -205,7 +265,7 @@ static HMENU visitorsMenu(void){
            !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.behavior,-1,behavior,ARRAYSIZE(behavior)))continue;
         if(s.count>1)swprintf(line,ARRAYSIZE(line),L"%ls × %d   ·   %ls",name,s.count,behavior);
         else swprintf(line,ARRAYSIZE(line),L"%ls   ·   %ls",name,behavior);
-        AppendMenuW(visitors,MF_GRAYED,0,line);
+        AppendMenuW(visitors,0,ENTRY+s.guideID,line);
     }
     if(GetMenuItemCount(visitors)==0)AppendMenuW(visitors,MF_GRAYED,0,L"等待下一位访客");
     return visitors;
@@ -214,8 +274,29 @@ static HMENU visitorsMenu(void){
 static const WCHAR *moodText(int mood){
     static const WCHAR *moods[]={L"漫步中",L"装睡中",L"偷看小鱼",L"出钳了",L"抓到了",
         L"扑空了",L"躲避中",L"挥钳中",L"海马点头",L"翻沙觅食",L"清理眼柄",L"试探珍珠贝",
-        L"被贝壳吓了一跳",L"伸钳接星星",L"谁抢了我的星星",L"盯着猎物",L"玩泡泡",L"探头张望"};
+        L"被贝壳吓了一跳",L"伸钳接星星",L"谁抢了我的星星",L"盯着猎物",L"玩泡泡",L"探头张望",
+        L"拾取红树落叶",L"小螯筛沙",L"挥动大螯",L"划水侧游",L"疾跑与停望",L"摆动海葵觅食",
+        L"循迹找贝",L"举起海葵防御",L"退回沙洞"};
     return (unsigned)mood<ARRAYSIZE(moods)?moods[mood]:NULL;
+}
+static HMENU looksMenu(void){
+    static const WCHAR *labels[]={L"红螯蟹 · 拾落叶",L"招潮蟹 · 小螯筛沙",L"蓝泳蟹 · 划水追猎",
+        L"幽灵蟹 · 沙滩疾跑",L"拳击蟹 · 海葵防御",L"经典小螃蟹 · 欧洲绿蟹 · 探贝"};
+    HMENU looks=CreatePopupMenu();
+    for(int k=0;k<CRAB_LOOKS;k++){
+        if(k==CLASSIC)AppendMenuW(looks,MF_SEPARATOR,0,NULL);
+        if(!portraits[k]){
+            uint32_t *pixels=NULL;
+            BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=PORTRAIT_W,
+                .biHeight=-PORTRAIT_H,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+            portraits[k]=CreateDIBSection(NULL,&info,DIB_RGB_COLORS,(void**)&pixels,NULL,0);
+            if(portraits[k])renderPortrait(pixels,k);
+        }
+        AppendMenuW(looks,crabLook()==k?MF_CHECKED:0,LOOK+k,labels[k]);
+        MENUITEMINFOW item={.cbSize=sizeof(item),.fMask=MIIM_BITMAP,.hbmpItem=portraits[k]};
+        if(portraits[k])SetMenuItemInfoW(looks,LOOK+k,FALSE,&item);
+    }
+    return looks;
 }
 static void menu(POINT pt){
     HMENU root=CreatePopupMenu(),width=CreatePopupMenu(),height=CreatePopupMenu();
@@ -228,9 +309,12 @@ static void menu(POINT pt){
              paused||hidden||!mood?L"休息中":mood,g&0xffffff,g>>24);
     AppendMenuW(root,MF_GRAYED,0,text);
     AppendMenuW(root,MF_SEPARATOR,0,NULL);
+    AppendMenuW(root,0,GUIDE,L"生物对照图鉴");
     AppendMenuW(root,MF_POPUP,(UINT_PTR)visitorsMenu(),L"此刻的海窗");
+    AppendMenuW(root,MF_POPUP,(UINT_PTR)looksMenu(),L"螃蟹品种");
     AppendMenuW(root,0,GIVE,L"投喂一颗星");
-    AppendMenuW(root,0,NAP,L"装睡伏击");
+    static const WCHAR *actions[]={L"漂来一片落叶",L"挥动大螯",L"装睡伏击",L"沙地疾跑",L"摆动海葵",L"装睡伏击"};
+    AppendMenuW(root,0,NAP,actions[crabLook()]);
     AppendMenuW(root,0,HORSE,L"唤海马");
     AppendMenuW(root,MF_SEPARATOR,0,NULL);
     for(unsigned i=0;i<ARRAYSIZE(ratios);i++){
@@ -359,6 +443,7 @@ static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(power)UnregisterPowerSettingNotification(power);
             if(hasTray)Shell_NotifyIconW(NIM_DELETE,&tray);
             saveSettings();freeSurface();releaseMasks();
+            for(int k=0;k<CRAB_LOOKS;k++)if(portraits[k])DeleteObject(portraits[k]);
             PostQuitMessage(0);return 0;
     }
     if(taskbarCreated && msg==taskbarCreated){
@@ -374,16 +459,34 @@ static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 static int smokeTest(void){
     if(!draw() || !surface.pixels)return 2;
     if(feedPosition(0,240)!=1 || feedPosition(600,240)!=542)return 9;
-    for(int i=0;i<18;i++)if(!moodText(i))return 10;
+    for(int i=0;i<27;i++)if(!moodText(i))return 10;
     Sighting list[MAX_SIGHTINGS];
     int count=sightings(list);
     HMENU visitors=visitorsMenu();
     WCHAR line[180];
     BOOL menuOK=count>0 && GetMenuItemCount(visitors)==count &&
         GetMenuStringW(visitors,0,line,ARRAYSIZE(line),MF_BYPOSITION)>0 &&
-        wcsstr(line,L" · ")!=NULL;
+        wcsstr(line,L" · ")!=NULL && GetMenuItemID(visitors,0)==(UINT)(ENTRY+list[0].guideID);
     DestroyMenu(visitors);
     if(!menuOK)return 11;
+    unsigned saved=growth();
+    for(int k=0;k<CRAB_LOOKS;k++){
+        action(LOOK+k);
+        HMENU looks=looksMenu();
+        BOOL ok=GetMenuItemCount(looks)==CRAB_LOOKS+1 && portraits[k] &&
+            (GetMenuState(looks,LOOK+k,MF_BYCOMMAND)&MF_CHECKED);
+        DestroyMenu(looks);
+        if(!ok || crabLook()!=k || growth()!=saved)return 12;
+    }
+    WCHAR temp[MAX_PATH],dir[MAX_PATH],path[MAX_PATH];
+    DWORD n=GetTempPathW(MAX_PATH,temp);
+    if(!n || n>MAX_PATH-64 || !GetTempFileNameW(temp,L"sea",0,dir) ||
+       !DeleteFileW(dir) || !CreateDirectoryW(dir,NULL))return 13;
+    BOOL guideOK=writeGuide(dir,16,path);
+    if(guideOK)DeleteFileW(path);
+    swprintf(path,MAX_PATH,L"%ls\\SeaWindow-Guide.html",dir);
+    DeleteFileW(path);RemoveDirectoryW(dir);
+    if(!guideOK)return 14;
     prefs.glass=TRUE;
     resize(360,180);
     if(!draw() || surface.w!=360 || surface.h!=180)return 3;
@@ -410,6 +513,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int mode){
     }
     loadSettings();
     beginOcean((unsigned)GetTickCount64()^GetCurrentProcessId(),prefs.progress);
+    loadLook();
     Box b=prefs.box;
     setOceanAspect((double)b.w/b.h);
     advanceOcean(1);

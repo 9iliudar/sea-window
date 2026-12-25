@@ -2,7 +2,7 @@ name: Windows x64
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/windows]
+    branches: [main, feature/windows, 'sync/**']
   pull_request:
     branches: [main]
 

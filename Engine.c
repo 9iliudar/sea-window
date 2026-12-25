@@ -45,12 +45,26 @@ void drawLetter(CGContextRef ctx,int c,int size,CGFloat x,CGFloat y,CGFloat zoom
 static void macGlyph(void *ctx,double x,double y,int c,int size,uint32_t color){
     drawLetter(ctx,c,size,x,y,1,color);
 }
+// Shear the vertical bar glyph to connect a mobile eye to its socket.
+static void macStalk(void *ctx,double x,double y,double tipX,double tipY,uint32_t color){
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx,(x+tipX)/2,(y+tipY)/2);
+    CGContextConcatCTM(ctx,CGAffineTransformMake(1,0,(x-tipX)/11.856,(y-tipY)/11.856,0,0));
+    drawLetter(ctx,'|',1,0,0,1,color);
+    CGContextRestoreGState(ctx);
+}
+// AtlasArt renders individual specimens outside the full-frame entry point.
+static const OceanPainter mac={macGlyph,macStalk};
+static const OceanPainter *painter=&mac;
+#else
+static const OceanPainter *painter;
 #endif
-
-static OceanGlyph *paintGlyph;
 static void *world;
 static void glyph(double x,double y,int c,int size,unsigned color){
-    paintGlyph(world,x+.5,y+.5,c,size,color);
+    painter->glyph(world,x+.5,y+.5,c,size,color);
+}
+static void stalkGlyph(double x,double y,double tipX,double tipY,unsigned color){
+    painter->stalk(world,x+.5,y+.5,tipX+.5,tipY+.5,color);
 }
 static int span=217;
 #include "simulation.inc"
@@ -73,11 +87,15 @@ void setOceanAspect(double ratio){
     if(pony.dir<0){pony.x+=delta;if(pony.preyX)pony.preyX+=delta;}
     int dx=cap(crab.x+shift,Q(47),Q(span-48))-crab.x;
     crab.x+=dx;crab.tip.x+=dx;crab.origin.x+=dx;crab.prize.x+=dx;
+    life.burrow=cap(life.burrow+dx,Q(47),Q(span-48));
+    life.destination=cap(life.destination+dx,Q(47),Q(span-48));
+    life.morsel.x+=dx;
+    if(life.routine==DASH && life.scrap)life.morsel.x=life.destination+life.side*Q(33);
     crab.home=cap(crab.home+dx,Q(47),Q(span-48));
     crab.refuge=cap(crab.refuge+dx,Q(48),Q(span-49));
     goal.x=cap(goal.x+dx,Q(9),Q(span-10));
     // An oyster belongs to the coastline, which can change on resize.
-    if(crab.mode==PROBE)state(ROAM);
+    if(crab.mode==PROBE || life.routine==CRUSH)state(ROAM);
     for(int i=0;i<COUNT(air);i++)if(air[i].life>=0)air[i].x+=shift;
     for(int i=0;i<N;i++){
         if(active(i)){
@@ -113,12 +131,12 @@ void beginOcean(uint32_t seed,uint32_t progress){
     start_seeded(seed);restore_growth(progress);
 }
 void advanceOcean(int frames){while(frames-->0)tick();}
-void paintOcean(OceanGlyph *paint,void *context){
-    paintGlyph=paint;
-    world=context;
+void paintOcean(const OceanPainter *paint,void *context){
+    const OceanPainter *previous=painter;
+    void *saved=world;
+    painter=paint;world=context;
     compose();
-    world=NULL;
-    paintGlyph=NULL;
+    painter=previous;world=saved;
 }
 #ifdef __APPLE__
 void drawOcean(CGContextRef ctx,CGRect rect){
@@ -127,7 +145,7 @@ void drawOcean(CGContextRef ctx,CGRect rect){
     CGContextTranslateCTM(ctx,rect.origin.x,CGRectGetMaxY(rect));
     CGContextScaleCTM(ctx,rect.size.height/217.,-rect.size.height/217.);
     CGContextSetShouldAntialias(ctx,true);
-    paintOcean(macGlyph,ctx);
+    paintOcean(&mac,ctx);
     CGContextRestoreGState(ctx);
 }
 #endif
@@ -137,12 +155,13 @@ int sightings(Sighting out[MAX_SIGHTINGS]){
         "东星斑","蓝鳍鲹","清洁鱼","黄尾乌尾鮗",NULL,"人字蝶鱼",
         "座头鲸",NULL,"蓝绿雀鲷","雷达鱼","虾虎鱼","飞鱼"
     };
+    static const int guideIDs[]={6,7,8,9,9,10,11,11,12,13,14,15};
     Sighting list[COUNT(names)]={0};
     for(int i=0;i<N;i++)if(visible(i)){
         int kind=fish[i].kind;
         int key=kind==YOUNG_WHALE?HUMPBACK:kind==LARGE_FUSILIER?FUSILIER:kind;
         Sighting *item=list+key;
-        item->name=names[key];
+        item->name=names[key];item->guideID=guideIDs[key];
         item->count++;
         Swim a=swim[i];
         switch(key){
@@ -171,7 +190,33 @@ int sightings(Sighting out[MAX_SIGHTINGS]){
     }
     int n=0;
     for(int k=0;k<COUNT(list);k++)if(list[k].count)out[n++]=list[k];
-    if(horseVisible())out[n++]=(Sighting){"库达海马",pony.sip?"吸食浮游生物":pony.anchor?"卷尾攀附":"缓游",1};
+    if(horseVisible())out[n++]=(Sighting){"库达海马",pony.sip?"吸食浮游生物":pony.anchor?"卷尾攀附":"缓游",1,16};
     assert(n<=MAX_SIGHTINGS);
     return n;
 }
+
+// Render the same glyphs into a menu thumbnail synchronously on the main
+// thread. The temporary neutral pose never ticks the simulation.
+void paintCrabPortrait(const OceanPainter *paint,void *context,int look){
+    if(look<0 || look>=CRAB_LOOKS)return;
+    Habits habits=life;life=(Habits){0};
+    Resident saved=crab;
+    int previous=lookID,clock=t;
+    const OceanPainter *savedPainter=painter;
+    void *savedWorld=world;
+    crab=(Resident){.x=Q(55),.y=Q(37),.extension={256,256},.blink=40,.meals=9,.arm=1};
+    lookID=look;painter=paint;world=context;t=0;
+    drawCrab();
+    painter=savedPainter;world=savedWorld;t=clock;lookID=previous;crab=saved;life=habits;
+}
+#ifdef __APPLE__
+void drawCrabPortrait(CGContextRef ctx,CGRect rect,int look){
+    if(!ctx || look<0 || look>=CRAB_LOOKS)return;
+    prepare();
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx,rect.origin.x,CGRectGetMaxY(rect));
+    CGContextScaleCTM(ctx,rect.size.width/110.,-rect.size.height/58.);
+    paintCrabPortrait(&mac,ctx,look);
+    CGContextRestoreGState(ctx);
+}
+#endif

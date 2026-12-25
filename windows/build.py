@@ -43,6 +43,9 @@ def verify_gui(full):
         raise ValueError("Missing manifest or icon resource")
     if full.encode("utf-16le") not in data or full.encode("ascii") not in data:
         raise ValueError("Missing Windows version metadata")
+    guide = EXE.with_name("SeaWindow-Guide.html").read_bytes()
+    if guide not in data or not guide.startswith(b"<!DOCTYPE html>"):
+        raise ValueError("Missing offline guide")
 
 
 def main():
@@ -51,6 +54,7 @@ def main():
     parser.add_argument("--rc", help="Use a standalone rc-compatible resource compiler")
     options = parser.parse_args()
     run(sys.executable, "-B", "bake.py", "--share")
+    run(sys.executable, "-B", "export_guide.py")
     full = resources()
     rc = [options.rc] if options.rc else ["zig", "rc"]
     run(*rc, "/Iwindows", "/Ibuild", "/fobuild/SeaWindow.res", "build/SeaWindow.rc")
@@ -62,7 +66,7 @@ def main():
     verify_gui(full)
     if options.test:
         # The two engine suites include Engine.c and use assert for test actions.
-        for name, sources in (("crab-tests", ["CrabTests.c"]),
+        for name, sources in (("crab-tests", ["CrabTests.c", "windows/Raster.c"]),
                               ("species-tests", ["-DHOST", "SpeciesTests.c"]),
                               ("test-raster", [*renderer, "windows/TestRaster.c"])):
             test = EXE.with_name(name + ".exe")
@@ -71,7 +75,7 @@ def main():
                 run(str(test))
         if os.name == "nt":
             run(str(EXE), "--self-test")
-            print("PASS: hidden Win32 window, sightings menu, feeding, resize, click-through")
+            print("PASS: hidden Win32 window, crab portraits, offline guide, sightings, feeding, resize, click-through")
         else:
             print("Cross-compiled only. Run --test on Windows for native verification.")
     archive = EXE.with_name("SeaWindow-Windows-x64.zip")

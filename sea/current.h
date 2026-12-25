@@ -65,10 +65,38 @@ typedef struct {
  int napWait,patience,peek,surprise,waveWait;
  int idleWait,lastIdle,clean,scoops,shell,shellWait,duck,watch,thief,thiefID;
  int stride;
+ int extension[2],gaze[2];
  Pt tip,origin;
  Fish prize;
 } Resident;
 static Resident crab;
+enum Routine { FREE, LEAF, SIFT, SIGNAL, PADDLE, DASH, SWEEP, CRUSH };
+typedef struct {
+ int routine,age,duration,wait,burrow,destination,period,side;
+ int handled,scrap;
+ Pt morsel;
+} Habits;
+static Habits life;
+static int lookID=RED_CLAW;
+static int huntsFish(void){return lookID==SWIMMER || lookID==CLASSIC;}
+static int burrower(void){return lookID==FIDDLER || lookID==GHOST;}
+static void resetHabits(void){
+ life=(Habits){.burrow=crab.x,.wait=22+(int)(oceanSeed%32)};
+}
+int crabLook(void){return lookID;}
+void chooseCrab(int look){
+ int k=look>=0 && look<CRAB_LOOKS?look:RED_CLAW;
+ if(k==lookID)return;
+ lookID=k;
+ resetHabits();
+ if(burrower()){crab.home=crab.x;crab.think=0;}
+ if(crab.mode==HIDE && burrower())crab.refuge=crab.x;
+ // Finish a committed strike or meal, but never acquire another target
+ // after switching to a specialist that doesn't chase fish.
+ if(!huntsFish() && (crab.mode==AIM || crab.mode==NAP)){
+    crab.target=-1;crab.peek=0;crab.mode=ROAM;crab.age=0;
+ }
+}
 static int serialID;
 static void arrive(int i,int dir,int offset,int y,int kind,int color,int speed,int amp){
  int phase=pick(1024);
@@ -130,7 +158,7 @@ static void openWater(U seed){
  stream=oceanSeed=seed;serialID=0;
  for(int i=0;i<N;i++){swim[i]=(Swim){0};fish[i]=(Fish){0};}
  hunter=(Hunter){.target=-1};
- crab=(Resident){.x=Q(92+pick(35)),.y=Q(193),.home=Q(108),.target=-1,.arm=1,.blink=56+pick(140),.mealAge=160,.idleWait=35+pick(30)};
+ crab=(Resident){.x=Q(92+pick(35)),.y=Q(193),.home=Q(108),.target=-1,.arm=1,.extension={256,256},.blink=56+pick(140),.mealAge=160,.idleWait=35+pick(30)};
  swim[SWIFT].wait=34+(seed%49);
  swim[BIG].wait=50+pick(146);
  swim[PAIR].wait=30+pick(125);
@@ -138,6 +166,7 @@ static void openWater(U seed){
  swim[GUARD].wait=30+pick(90);
  arrive(LOW,signPick(),17+pick(39),146+pick(18),FUSILIER,2,200+pick(106),7);
  swim[LOW+1].wait=33+pick(95);
+ resetHabits();
  mapHabitat();
  openShoals();
 }

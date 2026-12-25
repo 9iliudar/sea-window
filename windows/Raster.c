@@ -74,14 +74,7 @@ static uint32_t blend(uint32_t dst,uint32_t rgb,unsigned alpha){
     return (a<<24)|(r<<16)|(g<<8)|b;
 }
 
-static void stamp(void *context,double x,double y,int c,int size,uint32_t rgb){
-    Frame *frame=context;
-    int hx=(int)floor(x*frame->scale*2+.5),hy=(int)floor(y*frame->scale*2+.5);
-    int phase=(hx&1)+2*(hy&1);
-    Mask *m=&masks[c][size][phase];
-    if(!m->alpha)bakeMask(m,c,size,phase,frame->scale);
-    if(!m->alpha)return;
-    int left=(hx-(hx&1))/2-m->radius,top=(hy-(hy&1))/2-m->radius;
+static void blit(Frame *frame,Mask *m,int left,int top,uint32_t rgb){
     int side=m->radius*2;
     for(int j=top<0?-top:0;j<side && top+j<frame->h;j++){
         uint32_t *row=frame->pixels+(size_t)(top+j)*frame->w;
@@ -89,6 +82,37 @@ static void stamp(void *context,double x,double y,int c,int size,uint32_t rgb){
         for(int i=left<0?-left:0;i<side && left+i<frame->w;i++)
             if(a[i])row[left+i]=blend(row[left+i],rgb,a[i]);
     }
+}
+
+static void stamp(void *context,double x,double y,int c,int size,uint32_t rgb){
+    Frame *frame=context;
+    int hx=(int)floor(x*frame->scale*2+.5),hy=(int)floor(y*frame->scale*2+.5);
+    int phase=(hx&1)+2*(hy&1);
+    Mask *m=&masks[c][size][phase];
+    if(!m->alpha)bakeMask(m,c,size,phase,frame->scale);
+    if(m->alpha)blit(frame,m,(hx-(hx&1))/2-m->radius,(hy-(hy&1))/2-m->radius,rgb);
+}
+
+// Eye stalks continuously change angle and length; draw them uncached.
+static void eyeStalk(void *context,double x,double y,double tx,double ty,uint32_t rgb){
+    Frame *f=context;
+    double ax=x*f->scale,ay=y*f->scale,bx=tx*f->scale,by=ty*f->scale;
+    double r=strokeStyle('|',1).width*f->scale*.5;
+    int radius=(int)ceil(fmax(fabs(ax-bx),fabs(ay-by))*.5+r+1);
+    int left=(int)floor((ax+bx)*.5)-radius,top=(int)floor((ay+by)*.5)-radius;
+    Mask m={radius,calloc(4u*radius*radius,1)};
+    if(!m.alpha)return;
+    segment(&m,ax-left,ay-top,bx-left,by-top,r);
+    blit(f,&m,left,top,rgb);
+    free(m.alpha);
+}
+static const OceanPainter raster={stamp,eyeStalk};
+
+void renderPortrait(uint32_t *pixels,int look){
+    releaseMasks();
+    Frame frame={pixels,PORTRAIT_W,PORTRAIT_H,PORTRAIT_W/110.};
+    for(int i=0;i<PORTRAIT_W*PORTRAIT_H;i++)pixels[i]=0xff060c17;
+    paintCrabPortrait(&raster,&frame,look);
 }
 
 static void roundCorners(Frame f){
@@ -111,6 +135,6 @@ void renderFrame(uint32_t *pixels,int width,int height,int glass,int through){
     uint32_t background=glass?(through?0:0x03000000u):0xff000000u;
     for(size_t i=0;i<(size_t)width*height;i++)pixels[i]=background;
     Frame frame={pixels,width,height,height/217.};
-    paintOcean(stamp,&frame);
+    paintOcean(&raster,&frame);
     if(!glass)roundCorners(frame);
 }

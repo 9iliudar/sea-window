@@ -62,7 +62,7 @@ static unsigned observe(unsigned seed,int frames,unsigned *events){
         assert(!hunter.cleaning || (hunter.target<0 && active(CLEANER) && active(BIG)));
         Sighting list[MAX_SIGHTINGS];
         int count=sightings(list);
-        for(int i=0;i<count;i++)assert(list[i].name && list[i].behavior && list[i].count>0);
+        for(int i=0;i<count;i++)assert(list[i].name && list[i].behavior && list[i].count>0 && list[i].guideID>=6 && list[i].guideID<=16);
         for(int i=0;i<N;i++)if(visible(i)){
             Fish p=fish[i];
             seen|=1u<<p.kind;

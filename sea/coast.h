@@ -1,8 +1,9 @@
+#include "crab_looks.h"
 // All scenery is drawn behind the residents. Fade locally so food, fins and
 // claws stay readable, including when the crab crosses a dense patch.
 static void reef(int x,int y,int ch,int size,U color){
  if(x<-Q(9)||x>Q(span+9))return;
- int dist=max(ab(x-crab.x)/256-36, (crab.y-y)/256-19);
+ int dist=max(ab(x-crab.x)/256-36, (crab.y-y)/256-(lookID==CLASSIC?19:30));
  int light=28+mul(228,smooth(dist*14));
  if(crab.mode==SNAP || crab.mode==CARRY)
     light=min(light,32+mul(224,smooth((max(ab(x-crab.tip.x),ab(y-crab.tip.y))/256-10)*19)));
@@ -13,6 +14,7 @@ static void reef(int x,int y,int ch,int size,U color){
 static void bed(int x,int fromBottom,int ch,int size,U color){
  reef(Q(x),Q(216-fromBottom),ch,size,color);
 }
+// Same ordering as the five tall specimens in the field guide.
 enum {TIDE, LIME, DEEP, FERN, LAGOON};
 static void stalk(int base,int n,int phase,int lean,int variety){
  static const U tones[][2]={
@@ -22,18 +24,19 @@ static void stalk(int base,int n,int phase,int lean,int variety){
  for(int j=0;j<n;j++){
     Pt pt=weedPoint(base,j,phase,lean);
     int tip=j==n-1,side=(j&1)?1:-1;
-    int ch=tip?'Y':side>0?'(':')';
-    if(variety==LAGOON)ch=tip?'v':j%3==0?'S':side>0?'{':'}';
-    if(variety==DEEP)ch=tip?'v':side>0?'}':'{';
-    if(n>4 && j==2)ch='S';
-    if(variety==LIME && tip)ch='V';
+    int ch=tip?'u':side>0?'(':')';
+    if(variety==LAGOON)ch=j%2?'o':'O';
+    if(variety==DEEP)ch=tip?'u':j%3?'S':'|';
+    if(variety==LIME)ch=tip?39:'|';
     U color=mix(tones[variety][0],tones[variety][1],256*(j+1)/n);
-    if(variety==FERN && !tip && j){
-       int x=pt.x+side*Q(9);
-       reef(x,pt.y-Q(4),side>0?'/':92,0,color);
-       if(j>1)reef(x+side*Q(5),pt.y-Q(9),'o',0,fade(color,200));
-       ch=side>0?')':'(';
+    if(variety==FERN){
+       ch=tip?'Y':'|';
+       if(!tip && j)for(int d=-1;d<=1;d+=2)
+          reef(pt.x+d*Q(6),pt.y-Q(3),d>0?'/':92,0,color);
     }
+    if(variety==LAGOON && j%3==1)
+       reef(pt.x+side*Q(9),pt.y-Q(6),'o',0,color);
+    if(variety==TIDE && tip)ch='Y'; // The seahorse wraps around the paired blades.
     reef(pt.x,pt.y,ch,1,color);
  }
 }
@@ -57,10 +60,9 @@ static void shoot(int x,int h,int phase,int hue){
  U a=hue?0x00b7a4:0x41be75,b=hue?0x36fada:0xc1ee63;
  for(int d=-1;d<=1;d+=2){
     reef(Q(x+5*d)+drift,Q(210),d>0?'/':92,0,a);
-    if(h>1 && d==(phase%2?1:-1))
-       reef(Q(x+10*d)+drift*2,Q(201),d>0?'/':92,0,b);
+    reef(Q(x+8*d)+drift*2,Q(203-h), '0',0,b);
  }
- reef(Q(x)+drift*2,Q(206-h*3),h>1?'Y':'v',0,b);
+ if(h>1)reef(Q(x)+drift*2,Q(196),'o',0,b);
 }
 // Coral arms split into uneven forks with tiny luminous polyps.
 static void coral(int x,int height,int mirror,int violet,int phase){
@@ -68,6 +70,14 @@ static void coral(int x,int height,int mirror,int violet,int phase){
  U top=violet?0xff96ee:0xffab72;
  for(int j=0;j<height;j++){
     int base=6+j*12;
+    if(!violet){
+       for(int d=-1;d<=1;d+=2){
+          int last=height-(d==mirror?1:2);
+          if(j<last)bed(x+d*14,base,j==last-1?'^':j?'|':d>0?'/':92,1,mix(mid,top,j*48));
+       }
+       bed(x,base,j==height-1?'^':'|',1,mix(foot,mid,(j+1)*256/height));
+       continue;
+    }
     bed(x,base,j==height-1?'Y':j%2?'(':')',1,mix(foot,mid,(j+1)*256/height));
     if(j<1 || j==height-1)continue;
     int d=(j%2?1:-1)*mirror;
@@ -122,7 +132,7 @@ static void oyster(int x,U seed){
 // and distance along the coast, never on the simulation's random stream.
 static void garden(void){
  int phase=oceanSeed&1023;
- // These two Y tips are the exact anchors used by the seahorse.
+ // These two blade tips are the exact anchors used by the seahorse.
  stalk(6,4,65,125,DEEP);stalk(23,6,0,-80,TIDE);
  stalk(42,3,90,72,LIME);
  stalk(span-22,6,570,-202,TIDE);stalk(span-7,4,520,-13,LAGOON);
@@ -250,12 +260,16 @@ static void drawCrab(void){
     for(int j=0;j<2;j++){
        int u=(age+19*j)%39;
        int xx=x-Q(8)+sn(11*u)*12-crab.peek*Q(10);
-       type(xx,y-Q(18)-u*189,j?'Z':'z',j,fade(j?SKY:ICE,pulse(u,0,6,30,39)));
+       type(xx,y-Q(lookID==CLASSIC?18:28)-u*189,j?'Z':'z',j,fade(j?SKY:ICE,pulse(u,0,6,30,39)));
     }
  }
  for(int s=-1;s<=1;s+=2){
    Pt end=clawAt(s),base=shoulder(s);
    int action=crab.arm==s && (crab.mode==SNAP || crab.mode==CARRY || crab.mode==MISSED);
+   if(lookID!=CLASSIC){
+      drawCrabSide(s,end);
+      continue;
+   }
    int pieces=1+max(ab(base.x-end.x),ab(base.y-end.y))/Q(16);
    for(int j=1;j<=pieces;j++){
       int u=j*256/(pieces+1);
@@ -287,17 +301,18 @@ static void drawCrab(void){
  }
  int open=(crab.mode==PROBE && recoil()>40) || (crab.mode==ROBBED && age<15) ||
           (crab.mode==BECKON && foodLeft<=0) || (asleep && sn((t&1023)*18)>130) || crab.mode==SNAP || (crab.mode==CARRY&&age>18) || (crab.mode==PLAY&&age<11);
- type(x,y+Q(6),open?'o':scared>180?'-':'w',1,open?LEMON:0xff815a);
+ if(lookID!=CLASSIC)drawCrabMouth(open);
+ else type(x,y+Q(6),open?'o':scared>180?'-':'w',1,open?LEMON:0xff815a);
  if(crab.mode==PLAY)pearl((Pt){x,y},age);
  if(crab.mode==CARRY)snackFish();
  if(crab.surprise && crab.mode!=HIDE && crab.surprise>4)
-    type(x-crab.arm*Q(18),y-Q(22)-(20-crab.surprise)*145,'!',1,fade(LEMON,(crab.surprise-4)*23));
+    type(x-crab.arm*Q(18),y-Q(lookID==CLASSIC?22:36)-(20-crab.surprise)*145,'!',1,fade(LEMON,(crab.surprise-4)*23));
  if(crab.mode==PROBE && age>=TAP && age<TAP+17)
-    type(x-crab.arm*Q(14),y-Q(27)-(age-TAP)*116,'!',1,fade(LEMON,pulse(age-TAP,0,3,10,17)));
- if(crab.mode==ROBBED)type(x,y-Q(25)-age*93,'?',1,fade(ROSE,pulse(age,0,4,22,34)));
+    type(x-crab.arm*Q(14),y-Q(lookID==CLASSIC?27:38)-(age-TAP)*116,'!',1,fade(LEMON,pulse(age-TAP,0,3,10,17)));
+ if(crab.mode==ROBBED)type(x,y-Q(lookID==CLASSIC?25:37)-age*93,'?',1,fade(ROSE,pulse(age,0,4,22,34)));
  if(crab.mode==MISSED)type(x,y-Q(23)-age*135,'?',1,fade(GOLD,pulse(age,0,4,15,23)));
  if(crab.mode==HIDE && age<17)type(x,y-Q(33)-age*122,'!',1,fade(ROSE,pulse(age,0,4,10,17)));
- if(joy)heart(x,y-Q(22),26-joy);
+ if(joy)heart(x,y-Q(lookID==CLASSIC?22:36),26-joy);
 }
 static void reactions(void){
  for(int i=LOW;i<N;i++)if(visible(i) && swim[i].alert && (hunter.target==i || crab.target==i)){

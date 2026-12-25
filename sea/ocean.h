@@ -89,7 +89,7 @@ static void tick(void){
     }
     if(visible(i) && fish[i].kind!=HUMPBACK && fish[i].kind!=YOUNG_WHALE && pick(365)==0)release(lip(f),pick(2),f.dir);
  }
- mouthContact();inhabit();food();horseTick();
+ mouthContact();inhabit();food();horseTick();watchReef();
  if(horseVisible() && --pony.puff<=0){
     Pt p={pony.x+pony.dir*Q(41),pony.y-Q(24)};
     release(p,1,pony.dir);pony.puff=53+seaRoll(121);
@@ -136,5 +136,5 @@ static void compose(void){
  water();garden();burrows();
  for(int i=N-1;i>=0;i--)if(active(i) && !(i==CLEANER && hunter.cleaning))drawFish(i);
  if(hunter.cleaning && active(CLEANER))drawFish(CLEANER);
- drawHorse();drawCrab();reactions();reward();
+ drawHorse();fieldMarks();drawCrab();reactions();reward();
 }
