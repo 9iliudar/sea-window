@@ -1,0 +1,37 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feature/windows]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install verified Zig toolchain
+        shell: pwsh
+        run: |
+          $name = 'zig-x86_64-windows-0.14.1'
+          $zip = "$env:RUNNER_TEMP\$name.zip"
+          Invoke-WebRequest "https://ziglang.org/download/0.14.1/$name.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c') {
+            throw 'Unexpected Zig archive checksum'
+          }
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\$name" >> $env:GITHUB_PATH
+      - name: Build and test the renderer and hidden Win32 window
+        run: python -B windows/build.py --test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeaWindow-Windows-x64
+          path: build/SeaWindow.exe
+          if-no-files-found: error
