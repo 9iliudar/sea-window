@@ -2,7 +2,7 @@
 // The crown follows the head. The dorsal fin beats independently. When
 // tethered, the tail follows the same swaying Y as the kelp renderer.
 typedef struct {
- int x,y,dir,vx,vy,age,rest,stay,anchor,hold,beat,nod,blink,puff,retreat;
+ int x,y,dir,vx,vy,age,rest,stay,anchor,hold,beat,nod,blink,puff,retreat,preyX,preyY,sip;
  U rng;
 } Horse;
 static Horse pony;
@@ -43,6 +43,18 @@ static Pt mooring(void){return pony.dir>0?weedPoint(23,5,0,-80):weedPoint(span-2
 static void horseTick(void){
  if(pony.rest){if(!--pony.rest)riseHorse(0);return;}
  if(pony.nod)pony.nod--;
+ if(pony.sip)pony.sip--;
+ if(pony.preyX){
+    // A drifting speck has to reach the tip of the snout before suction.
+    pony.preyX-=pony.dir*198;pony.preyY-=22;
+    int range=(pony.preyX-pony.x)*pony.dir;
+    if(range<Q(47) && range>Q(35) && ab(pony.preyY-pony.y+Q(21))<Q(8) && !pony.retreat)
+       pony.sip=10;
+    if(range<Q(28) || pony.sip || pony.retreat)pony.preyX=0;
+ }else if(pony.anchor>180 && !pony.sip && !pony.retreat && !seaRoll(50)){
+    pony.preyX=pony.x+pony.dir*Q(66+seaRoll(24));
+    pony.preyY=pony.y-Q(20)+Q(seaRoll(7));
+ }
  if(--pony.blink<0)pony.blink=78+seaRoll(138);
  pony.age++;pony.beat=(pony.beat+9)&1023;
  int d=pony.dir,phase=pony.beat;
@@ -78,6 +90,9 @@ static void horseGlyph(int x,int y,int ch,int size,U c){
  int bow=impulse(-y,8,35);
  int px=pony.x+pony.dir*(Q(x)+mul(bend,bow));
  int py=pony.y+Q(y)+mul(tuck*(4+max(0,x)/6),bow);
+ int lunge=pulse(pony.sip,0,6,7,11);
+ px+=pony.dir*mul(lunge*9,bow);
+ py-=mul(lunge*2,bow);
  int tail=mul(end,pony.anchor);
  if(end){
    Pt knot=mooring();
@@ -94,6 +109,7 @@ static void horseGlyph(int x,int y,int ch,int size,U c){
 }
 static void drawHorse(void){
  if(pony.rest)return;
+ if(pony.preyX)type(pony.preyX,pony.preyY,'+',0,ICE);
  // A coronet, inclined tubular muzzle and a high arc behind the eye.
  horseGlyph(-7,-49,'w',1,ROSE);
  horseGlyph(-16,-39,'/',1,HONEY);
@@ -104,13 +120,13 @@ static void drawHorse(void){
  horseGlyph(3,-31,pony.blink<4?'-':pony.nod>18?'^':'O',1,PEARL);
  horseGlyph(16,-25,'=',1,GOLD);
  horseGlyph(27,-23,'=',1,LEMON);
- horseGlyph(37,-21,'o',0,HONEY);
+ horseGlyph(37,-21,pony.sip>4?'O':'o',0,HONEY);
  horseGlyph(4,-19,'_',1,LEMON);
  horseGlyph(-14,-15,92,1,HONEY);
  horseGlyph(-3,-10,'(',1,GOLD);
  // Flickering dorsal fin, coral spines and luminous belly rings.
  int fin=sn((t&1023)*94)/89;
- horseGlyph(-24,-11,'<',0,ROSE);
+ horseGlyph(-20,-11,'.',0,PINK);
  horseGlyph(-14,0,'(',1,FLAME);
  horseGlyph(-26+fin,2,'~',1,PINK);
  horseGlyph(-24+fin,10,'~',0,ROSE);
@@ -121,7 +137,7 @@ static void drawHorse(void){
  horseGlyph(-1,14,'=',1,GOLD);
  horseGlyph(6,21,'/',1,GOLD);
  horseGlyph(-11,26,92,1,FLAME);
- horseGlyph(-21,24,'<',0,ROSE);
+ horseGlyph(-16,24,'.',0,PINK);
  horseGlyph(-14,37,'(',1,HONEY);
  horseGlyph(-10,48,92,0,GOLD);
  horseGlyph(-4,52,'-',0,GOLD);

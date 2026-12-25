@@ -15,3 +15,8 @@ int call_horse(void);
 int request_ambush(void);
 int display_mood(void);
 unsigned feed(unsigned);
+
+// One entry per species in the current view. Strings are immutable UTF-8.
+typedef struct {const char *name,*behavior;int count;} Sighting;
+enum { MAX_SIGHTINGS=11 };
+int sightings(Sighting out[MAX_SIGHTINGS]);

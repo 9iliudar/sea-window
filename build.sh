@@ -19,5 +19,7 @@ compile -fobjc-arc App.m build/Engine.o -framework Cocoa -framework QuartzCore -
 codesign --force --sign - "build/海窗.app"
 codesign --verify --strict --deep "build/海窗.app"
 if [[ " $* " == *" --test "* ]];then
+    compile -DHOST SpeciesTests.c -framework CoreGraphics -o build/species-tests
+    compile CrabTests.c -framework CoreGraphics -o build/crab-tests
     compile -fobjc-arc -DTESTING App.m build/Engine.o -framework Cocoa -framework QuartzCore -framework ImageIO -o build/test
 fi

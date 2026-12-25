@@ -95,9 +95,7 @@ static void starfish(int x,int phase){
 // the shell close, then uncover its pearl as the water settles.
 static void oyster(int x,U seed){
  int u=(t%761+seed%761)%761;
- int open=256-pulse(u,0,29,95,164);
- if(active(BIG))open=min(open,smooth((ab(fish[BIG].x-Q(x))/256-halfw[fish[BIG].kind]-8)*4));
- open=min(open,smooth((ab(crab.x-Q(x))/256-49)*9));
+ int open=shellOpen(x,seed);
  int lift=Q(14)*open/256;
  U rim=0xff99c9,shade=0xde5a9c;
  bed(x,5,'_',1,shade);
@@ -130,23 +128,23 @@ static void garden(void){
  stalk(span-22,6,570,-202,TIDE);stalk(span-7,4,520,-13,LAGOON);
  if(span>=365){
     stalk(58,7,112,290,FERN);stalk(79,4,151,367,LAGOON);
-    shoot(99,1,phase,0);gravel(112,35,oceanSeed);
+    shoot(99,1,phase,0);oyster(firstPool(),oceanSeed);
     stalk(span-44,8,530,-250,DEEP);stalk(span-62,4,468,-370,LIME);
     stone(span-86,1);shoot(span-103,1,phase,1);
  }
  if(span<365){
-    stone(span-49,1);
-    if(span>270)oyster(80,oceanSeed);
+    stone(span-49,1);coral(bay.coral,4,-1,0,phase);
+    if(firstPool())oyster(firstPool(),oceanSeed);
     else starfish(67,phase);
     return;
  }
  int x=161;
  for(int i=0;x<span-137;i++){
-    U r=scramble(oceanSeed+i*197u);
-    static const int sequence[]={0,1,2,3,4,5,6,2,0,5,4,1,3,6,4,3,2,1,0,5};
-    int k=sequence[i%COUNT(sequence)],dir=(r&1)?1:-1,p=(r>>9)&1023;
+    Patch patch=patchAt(x,i);
+    U r=patch.seed;
+    int k=patch.kind,dir=(r&1)?1:-1,p=(r>>9)&1023;
     int left=span-116-x;
-    if(left<64){
+    if(k<0){
        if(left>37)shoot(x+9,2,p,0);
        else gravel(x,16,r);
        break;
@@ -154,9 +152,8 @@ static void garden(void){
     if(k==0){
        stone(x-2,0);coral(x+24,4+(r%2),1,0,p);
        if(left>84){shoot(x+67,2,p,1);gravel(x+78,23,r);}
-       x+=109+(r>>4)%47;
     }else if(k==1 || k==5){
-       int count=min(left/18, k==1?9:5);
+       int count=patch.count;
        for(int j=0;j<count;j++){
           int index=dir>0?j:count-1-j;
           int h=(int[]){2,4,8,6,5,3,4,2,2}[index];
@@ -174,35 +171,26 @@ static void garden(void){
              stone(x+28,0);starfish(x+49,p);
              if(left>count*18+128)gravel(x+71,46,r);
           }
-          // Shorter coastlines still have a tide pool beside the right rocks.
-          int room=left-count*18;
-          if(k==1 && room>158 && room<=377)oyster(x+room-27,r);
-
        }
-       int step=k==1?(i==1?289:183)+(r>>6)%43:112+(r>>6)%79;
-       if(k==1 && left-count*18<=377 && left-count*18>158)break;
-       x+=step;
+       if(patch.shell)oyster(patch.shell,r);
     }else if(k==2){
-       shoot(x,1,p,0);oyster(x+34,r);
+       shoot(x,1,p,0);oyster(patch.shell,r);
        if(left>97){stone(x+66,1);stalk(x+88,3,p,182,TIDE);}
-       x+=116+(r>>3)%52;
     }else if(k==3){
        gravel(x-36,31,r);shoot(x+4,2,p,1);
        if(left>80){
           stalk(x+25,3,p,-101,LAGOON);stalk(x+45,5,p+55,-256,LIME);
           stalk(x+61,2,p+128,87,TIDE);
        }
-       x+=85+(r>>19)%25;
     }else if(k==4){
        stone(x,1);coral(x+36,5,-1,1,p);
        if(left>94)coral(x+73,3,1,0,p+133);
        if(left>126)gravel(x+96,28,r);
-       x+=153+(r>>12)%59;
     }else{
        starfish(x,p);gravel(x+20,46,r);
        if(left>85)shoot(x+77,2,p,0);
-       x+=124+(r>>8)%61;
     }
+    x=patch.next;
  }
 }
 static void pearl(Pt p,int u){
@@ -228,7 +216,9 @@ static void snackFish(void){
  for(int j=0;j<4;j++){
    int dx=(2*j-3)*(Q(5)-tuck*3);
    int k=256-impulse(u,23+j,29+j);
-   label(x+dx*f.dir,y+sn(u*65+j*125)*2,"><o>"[j],0,fade(palette[f.palette][j==2?4:j?2:1],k),f.dir);
+   U tint=palette[f.palette][j==2?4:j?2:1];
+   if(j==0)tint=f.kind==DARTFISH?ROSE:f.kind==CHROMIS?SKY:GOLD;
+   label(x+dx*f.dir,y+sn(u*65+j*125)*2,"><o>"[j],0,fade(tint,k),f.dir);
  }
 }
 static void heart(int x,int y,int age){
@@ -236,10 +226,26 @@ static void heart(int x,int y,int age){
  y-=age*220;x+=sn(age*28)*2;
  type(x-Q(6),y,'<',1,fade(ROSE,a));type(x+Q(6),y,'3',1,fade(PINK,a));
 }
+// Sand falls back in small arcs from the side that actually scooped it.
+static void spray(void){
+ for(int i=0;i<crab.scoops;i++){
+    int u=crab.age-i*21-10;
+    if(u<0 || u>18)continue;
+    int side=diggingSide(i);
+    for(int j=0;j<6;j++){
+       int age=u-j%3;
+       if(age<0)continue;
+       int x=crab.x+side*(Q(36)+age*(210+37*j));
+       int y=Q(201)-age*(985-87*j)+age*age*56;
+       if(y<Q(215))type(x,y,j%3?',':'.',0,fade(j&1?GOLD:PEARL,224-age*10));
+    }
+ }
+}
 static void drawCrab(void){
  int x=crab.x,y=crab.y,scared=crab.scared,joy=crab.joy,age=crab.age,stage=sizeBonus();
  int asleep=crab.mode==NAP;
  int blink=crab.blink<4 || scared>190;
+ if(crab.mode==DIG)spray();
  if(asleep){
     for(int j=0;j<2;j++){
        int u=(age+19*j)%39;
@@ -257,24 +263,38 @@ static void drawCrab(void){
       type(xx,yy,s<0?92:'/',0,j==1?HONEY:FLAME);
    }
    int shut=action && (crab.mode==CARRY || (crab.mode==MISSED && age<6));
-   int small=asleep || scared>94 || (crab.mode==CARRY && age>19);
+   int wash=crab.mode==GROOM && washTime(s)>=6 && washTime(s)<25;
+   int dig=crab.mode==DIG && scoopTime(s)>=8 && scoopTime(s)<16;
+   int tap=crab.mode==PROBE && s==crab.arm && age>=10 && age<=TAP+4;
+   shut|=wash || dig || tap || (crab.mode==BECKON && foodLeft<=0 && s==crab.arm);
+   int small=asleep || scared>94 || wash || dig || tap || (crab.mode==CARRY && age>19);
    type(end.x,end.y,shut?'v':'V',small?1:2,action?GOLD:stage>=2?HONEY:0xff4535);
-   if(stage>0 && !scared && !action)type(end.x+s*Q(6),end.y-Q(9),'.',0,LEMON);
+   if(stage>0 && !scared && !action && !shut)type(end.x+s*Q(6),end.y-Q(9),'.',0,LEMON);
    type(x+s*Q(16+stage),y,s<0?'(':')',2,stage==3?GOLD:FLAME);
    int eye=blink?'-':joy?'^':'o';
    if(asleep)eye=crab.peek==s?'o':'-';
-   type(x+s*Q(7)+crab.eyes,y-Q(6)+scared*2,eye,1,PEARL);
+   int lift=0;
+   if(wash)eye='-';
+   if(crab.mode==PROBE && recoil()>50)eye='O';
+   if(crab.mode==HIDE && crab.peek==s){eye='o';lift=Q(5);}
+   if(crab.mode==BECKON && foodLeft>0)lift=Q(2);
+   if(crab.mode==ROBBED && age<12)eye='O';
+   type(x+s*Q(7)+crab.eyes,y-Q(6)+scared*2-lift,eye,1,PEARL);
    for(int j=0;j<2;j++){
-     int step=ab(crab.dx)>48?sn((t&1023)*87+j*512+s*163)*2:0;
-     type(x+s*Q(13+11*j)+step,y+Q(12)+step/2,s<0?'/':92,0,j?FLAME:HONEY);
+     int step=sn(crab.stride+j*512+s*163)*min(3,ab(crab.dx)/86);
+     type(x+s*Q(13+11*j)+step,y+Q(12)+step/2-crab.duck*5,s<0?'/':92,0,j?FLAME:HONEY);
    }
  }
- int open=(asleep && sn((t&1023)*18)>130) || crab.mode==SNAP || (crab.mode==CARRY&&age>18) || (crab.mode==PLAY&&age<11);
+ int open=(crab.mode==PROBE && recoil()>40) || (crab.mode==ROBBED && age<15) ||
+          (crab.mode==BECKON && foodLeft<=0) || (asleep && sn((t&1023)*18)>130) || crab.mode==SNAP || (crab.mode==CARRY&&age>18) || (crab.mode==PLAY&&age<11);
  type(x,y+Q(6),open?'o':scared>180?'-':'w',1,open?LEMON:0xff815a);
  if(crab.mode==PLAY)pearl((Pt){x,y},age);
  if(crab.mode==CARRY)snackFish();
  if(crab.surprise && crab.mode!=HIDE && crab.surprise>4)
     type(x-crab.arm*Q(18),y-Q(22)-(20-crab.surprise)*145,'!',1,fade(LEMON,(crab.surprise-4)*23));
+ if(crab.mode==PROBE && age>=TAP && age<TAP+17)
+    type(x-crab.arm*Q(14),y-Q(27)-(age-TAP)*116,'!',1,fade(LEMON,pulse(age-TAP,0,3,10,17)));
+ if(crab.mode==ROBBED)type(x,y-Q(25)-age*93,'?',1,fade(ROSE,pulse(age,0,4,22,34)));
  if(crab.mode==MISSED)type(x,y-Q(23)-age*135,'?',1,fade(GOLD,pulse(age,0,4,15,23)));
  if(crab.mode==HIDE && age<17)type(x,y-Q(33)-age*122,'!',1,fade(ROSE,pulse(age,0,4,10,17)));
  if(joy)heart(x,y-Q(22),26-joy);
@@ -287,4 +307,19 @@ static void reactions(void){
     Fish a=fish[0];
     type(a.x+a.dir*Q(39),a.y-Q(30)+sn(hunter.miss*19)*2,'?',2,fade(LEMON,pulse(hunter.miss,0,6,18,24)));
  }
+}
+// The antenna touches the watchman's tail. The shrimp ducks first.
+static void burrows(void){
+ if(active(DART))stone(bay.hole,0);
+ if(!active(GUARD))return;
+ int x=Q(bay.sand),u=bay.shrimp;
+ stone(bay.sand,1);
+ if(u<8)return;
+ int py=Q(204)-u*9,dx=sn((t&1023)*19)*3;
+ reef(x-Q(9)+dx,py,')',0,fade(ROSE,u));
+ reef(x+dx,py,'o',0,fade(PEARL,u));
+ reef(x+Q(9)+dx,py+sn((t&1023)*36)*2,'>',0,fade(HONEY,u));
+ reef(x+Q(8),py-Q(8),'/',0,fade(PINK,u));
+ reef(x+Q(16),py-Q(12),'~',0,fade(ROSE,u));
+ if(dx>0)reef(x+Q(17)+dx,py+Q(9),',',0,fade(GOLD,u));
 }

@@ -2,6 +2,8 @@
 import argparse
 import os
 from pathlib import Path
+import plistlib
+from string import Template
 import struct
 import subprocess
 import sys
@@ -15,7 +17,22 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
-def verify_gui():
+def resources():
+    # Keep Explorer, the manifest and the Mac bundle on the same release.
+    version = plistlib.loads((ROOT / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+    parts = version.split(".")
+    if not (1 <= len(parts) <= 4 and all(p.isdecimal() and int(p) < 65536 for p in parts)):
+        raise ValueError("Expected a numeric release version")
+    full = ".".join(parts + ["0"] * (4 - len(parts)))
+    for name in ("SeaWindow.rc", "SeaWindow.manifest"):
+        source = ROOT / "windows" / (name + ".in")
+        data = Template(source.read_text(encoding="utf-8")).substitute(
+            version=version, full=full, numbers=full.replace(".", ","))
+        (ROOT / "build" / name).write_text(data, encoding="utf-8")
+    return full
+
+
+def verify_gui(full):
     data = EXE.read_bytes()
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     machine = struct.unpack_from("<H", data, pe + 4)[0]
@@ -24,6 +41,8 @@ def verify_gui():
         raise ValueError("Expected a Windows x64 GUI executable")
     if b"asInvoker" not in data or b"\x89PNG\r\n\x1a\n" not in data:
         raise ValueError("Missing manifest or icon resource")
+    if full.encode("utf-16le") not in data or full.encode("ascii") not in data:
+        raise ValueError("Missing Windows version metadata")
 
 
 def main():
@@ -32,22 +51,29 @@ def main():
     parser.add_argument("--rc", help="Use a standalone rc-compatible resource compiler")
     options = parser.parse_args()
     run(sys.executable, "-B", "bake.py", "--share")
+    full = resources()
     rc = [options.rc] if options.rc else ["zig", "rc"]
-    run(*rc, "/Iwindows", "/fobuild/SeaWindow.res", "windows/SeaWindow.rc")
+    run(*rc, "/Iwindows", "/Ibuild", "/fobuild/SeaWindow.res", "build/SeaWindow.rc")
     cc = ["zig", "cc", "-target", "x86_64-windows-gnu", "-std=c11", "-O2", "-s",
-          "-Wall", "-Wextra", "-Wno-unused-parameter", "-Ibuild", "-Isea",
-          "Engine.c", "windows/Raster.c"]
-    run(*cc, "windows/App.c", "build/SeaWindow.res", "-Wl,--subsystem,windows",
+          "-Wall", "-Wextra", "-Wno-unused-parameter", "-Ibuild", "-Isea"]
+    renderer = ["Engine.c", "windows/Raster.c"]
+    run(*cc, *renderer, "windows/App.c", "build/SeaWindow.res", "-Wl,--subsystem,windows",
         "-luser32", "-lgdi32", "-lshell32", "-ladvapi32", "-o", "build/SeaWindow.exe")
-    verify_gui()
+    verify_gui(full)
     if options.test:
-        test = EXE.with_name("test-raster.exe")
-        run(*cc, "windows/TestRaster.c", "-o", str(test))
+        # The two engine suites include Engine.c and use assert for test actions.
+        for name, sources in (("crab-tests", ["CrabTests.c"]),
+                              ("species-tests", ["-DHOST", "SpeciesTests.c"]),
+                              ("test-raster", [*renderer, "windows/TestRaster.c"])):
+            test = EXE.with_name(name + ".exe")
+            run(*cc, "-O0", "-UNDEBUG", *sources, "-o", str(test))
+            if os.name == "nt":
+                run(str(test))
         if os.name == "nt":
-            run(str(test))
             run(str(EXE), "--self-test")
+            print("PASS: hidden Win32 window, sightings menu, feeding, resize, click-through")
         else:
-            print("Cross-compiled only: run test-raster.exe and SeaWindow.exe --self-test on Windows.")
+            print("Cross-compiled only. Run --test on Windows for native verification.")
     archive = EXE.with_name("SeaWindow-Windows-x64.zip")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         bundle.write(EXE, EXE.name)

@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include "../Engine.h"
 #include "Raster.h"
 #include "growth.h"
@@ -155,6 +156,16 @@ static void nextScreen(void){
     prefs.box=fit(b);
 }
 
+// The engine uses a 217-unit-high ocean; zero is reserved for menu feeding.
+static unsigned feedPosition(int x,int height){
+    return (unsigned)max(1,x*217/height);
+}
+static void give(unsigned position){
+    paused=FALSE;
+    feed(position);
+    show(TRUE);
+}
+
 static void action(UINT cmd){
     Box b=prefs.box;
     if(cmd>=WIDTH && cmd<WIDTH+ARRAYSIZE(ratios)){
@@ -165,9 +176,9 @@ static void action(UINT cmd){
         int h=heights[cmd-HEIGHT];
         resize(MulDiv(b.w,h,b.h),h);
     }else switch(cmd){
-        case GIVE: case NAP: case HORSE:
-            if(cmd==GIVE)feed(0);
-            else if(cmd==NAP)request_ambush();
+        case GIVE: give(0);return;
+        case NAP: case HORSE:
+            if(cmd==NAP)request_ambush();
             else call_horse();
             paused=FALSE;show(TRUE);return;
         case PAUSE: paused=!paused;schedule();return;
@@ -183,18 +194,41 @@ static void action(UINT cmd){
     applyOptions();show(!hidden);saveSettings();
 }
 
-static void menu(POINT pt){
+static HMENU visitorsMenu(void){
+    HMENU visitors=CreatePopupMenu();
+    Sighting list[MAX_SIGHTINGS];
+    int count=sightings(list);
+    for(int i=0;i<count;i++){
+        Sighting s=list[i];
+        WCHAR name[64],behavior[96],line[180];
+        if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.name,-1,name,ARRAYSIZE(name)) ||
+           !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.behavior,-1,behavior,ARRAYSIZE(behavior)))continue;
+        if(s.count>1)swprintf(line,ARRAYSIZE(line),L"%ls × %d   ·   %ls",name,s.count,behavior);
+        else swprintf(line,ARRAYSIZE(line),L"%ls   ·   %ls",name,behavior);
+        AppendMenuW(visitors,MF_GRAYED,0,line);
+    }
+    if(GetMenuItemCount(visitors)==0)AppendMenuW(visitors,MF_GRAYED,0,L"等待下一位访客");
+    return visitors;
+}
+
+static const WCHAR *moodText(int mood){
     static const WCHAR *moods[]={L"漫步中",L"装睡中",L"偷看小鱼",L"出钳了",L"抓到了",
-                                 L"扑空了",L"躲避中",L"挥钳中",L"海马点头"};
+        L"扑空了",L"躲避中",L"挥钳中",L"海马点头",L"翻沙觅食",L"清理眼柄",L"试探珍珠贝",
+        L"被贝壳吓了一跳",L"伸钳接星星",L"谁抢了我的星星",L"盯着猎物",L"玩泡泡",L"探头张望"};
+    return (unsigned)mood<ARRAYSIZE(moods)?moods[mood]:NULL;
+}
+static void menu(POINT pt){
     HMENU root=CreatePopupMenu(),width=CreatePopupMenu(),height=CreatePopupMenu();
     WCHAR text[96];
     unsigned g=growth();
     Box b=prefs.box;
     RECT r=workArea(nearest(b));
+    const WCHAR *mood=moodText(display_mood());
     swprintf(text,96,L"海窗 · %ls   |   %u 顿 · 捕猎经验 %u/10",
-             paused||hidden?L"休息中":moods[display_mood()],g&0xffffff,g>>24);
+             paused||hidden||!mood?L"休息中":mood,g&0xffffff,g>>24);
     AppendMenuW(root,MF_GRAYED,0,text);
     AppendMenuW(root,MF_SEPARATOR,0,NULL);
+    AppendMenuW(root,MF_POPUP,(UINT_PTR)visitorsMenu(),L"此刻的海窗");
     AppendMenuW(root,0,GIVE,L"投喂一颗星");
     AppendMenuW(root,0,NAP,L"装睡伏击");
     AppendMenuW(root,0,HORSE,L"唤海马");
@@ -288,7 +322,7 @@ static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 drag.active=FALSE;
                 ReleaseCapture();
                 if(drag.moving){prefs.box=fit(prefs.box);draw();saveSettings();}
-                else if(!drag.edge)action(GIVE);
+                else if(!drag.edge)give(feedPosition(GET_X_LPARAM(lp),prefs.box.h));
             }
             return 0;
         case WM_CAPTURECHANGED:
@@ -339,6 +373,17 @@ static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 // the user's settings, tray icon or an already running instance.
 static int smokeTest(void){
     if(!draw() || !surface.pixels)return 2;
+    if(feedPosition(0,240)!=1 || feedPosition(600,240)!=542)return 9;
+    for(int i=0;i<18;i++)if(!moodText(i))return 10;
+    Sighting list[MAX_SIGHTINGS];
+    int count=sightings(list);
+    HMENU visitors=visitorsMenu();
+    WCHAR line[180];
+    BOOL menuOK=count>0 && GetMenuItemCount(visitors)==count &&
+        GetMenuStringW(visitors,0,line,ARRAYSIZE(line),MF_BYPOSITION)>0 &&
+        wcsstr(line,L" · ")!=NULL;
+    DestroyMenu(visitors);
+    if(!menuOK)return 11;
     prefs.glass=TRUE;
     resize(360,180);
     if(!draw() || surface.w!=360 || surface.h!=180)return 3;

@@ -53,7 +53,12 @@ int main(int argc,char **argv){
     checkFrame(1024,341,0,0,NULL);
     for(int i=0;i<200;i++){
         advanceOcean(1);
-        assert(display_mood()>=0 && display_mood()<9);
+        assert(display_mood()>=0 && display_mood()<18);
+        Sighting list[MAX_SIGHTINGS];
+        int count=sightings(list);
+        assert(count>=0 && count<=MAX_SIGHTINGS);
+        for(int s=0;s<count;s++)
+            assert(list[s].name && list[s].behavior && list[s].count>0);
     }
     unsigned g=growth();
     beginOcean(9876,g);

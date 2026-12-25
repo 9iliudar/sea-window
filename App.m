@@ -63,6 +63,7 @@ static NSImage *barMark(void){
 @property(nonatomic) BOOL paused,clear,through,pinned,asleep;
 @property(nonatomic) uint32_t lastProgress;
 @property(nonatomic) CFTimeInterval lastTime;
+-(void)resume;
 -(void)give:(id)sender;
 -(void)rememberFrame;
 -(NSMenu*)controls;
@@ -154,7 +155,13 @@ static NSImage *barMark(void){
 -(void)mouseUp:(NSEvent*)event{
     if(!self.tracking)return;
     self.tracking=NO;
-    if(!self.moving){if(!self.edge && !self.scaling)[self.owner give:nil];return;}
+    if(!self.moving){
+        if(!self.edge && !self.scaling){
+            [self.owner resume];
+            feed((unsigned)MAX(1,event.locationInWindow.x*217/NSHeight(self.bounds)));
+        }
+        return;
+    }
     NSRect f=self.window.frame;
     [self.window setFrame:fit(f,nearestScreen(NSMakePoint(NSMidX(f),NSMidY(f)))) display:YES];
     [self.window invalidateCursorRectsForView:self];
@@ -329,11 +336,24 @@ static NSImage *barMark(void){
         return entry;
     };
     uint32_t g=growth();
-    NSArray *moods=@[@"漫步中",@"装睡中",@"偷看小鱼",@"出钳了",@"抓到了",@"扑空了",@"躲避中",@"挥钳中",@"海马点头"];
+    NSArray *moods=@[@"漫步中",@"装睡中",@"偷看小鱼",@"出钳了",@"抓到了",@"扑空了",@"躲避中",@"挥钳中",@"海马点头",
+                       @"翻沙觅食",@"清理眼柄",@"试探珍珠贝",@"被贝壳吓了一跳",@"伸钳接星星",@"谁抢了我的星星",@"盯着猎物",@"玩泡泡",@"探头张望"];
     NSString *state=self.paused||!self.panel.visible?@"休息中":moods[display_mood()];
     add([NSString stringWithFormat:@"海窗  ·  %@",state],NULL,nil);
     add([NSString stringWithFormat:@"小螃蟹吃了 %u 顿   ·   捕猎经验 %u/10",g&0xffffff,g>>24],NULL,nil);
     [m addItem:NSMenuItem.separatorItem];
+    NSMenuItem *guide=add(@"此刻的海窗",NULL,@"fish");
+    NSMenu *visitors=[[NSMenu alloc] initWithTitle:guide.title];
+    Sighting species[MAX_SIGHTINGS];
+    int count=sightings(species);
+    for(int i=0;i<count;i++){
+        Sighting s=species[i];
+        NSString *suffix=s.count>1?[NSString stringWithFormat:@" × %d",s.count]:@"";
+        NSString *line=[NSString stringWithFormat:@"%@%@   ·   %@",[NSString stringWithUTF8String:s.name],suffix,[NSString stringWithUTF8String:s.behavior]];
+        [visitors addItemWithTitle:line action:NULL keyEquivalent:@""];
+    }
+    if(!count)[visitors addItemWithTitle:@"等待下一位访客" action:NULL keyEquivalent:@""];
+    guide.submenu=visitors;guide.enabled=YES;
     add(@"投喂一颗星",@selector(give:),@"star");
     add(@"装睡伏击",@selector(nap:),@"moon.zzz");
     add(@"唤海马",@selector(summon:),@"water.waves");
